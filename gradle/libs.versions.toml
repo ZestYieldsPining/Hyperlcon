@@ -7,6 +7,8 @@ coreKtx = "1.18.0"
 activityCompose = "1.12.2"
 lifecycleRuntimeKtx = "2.10.0"
 kotlinxSerializationJson = "1.8.1"
+kotlinxCoroutines = "1.10.2"
+junit = "4.13.2"
 yukihook = "1.3.1"
 xposedApi = "82"
 dexkit = "2.3.1"
@@ -25,6 +27,8 @@ androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "u
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 yukihook-api = { group = "com.highcapable.yukihookapi", name = "api", version.ref = "yukihook" }
 yukihook-ksp = { group = "com.highcapable.yukihookapi", name = "ksp-xposed", version.ref = "yukihook" }
