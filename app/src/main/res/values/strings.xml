@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">HyperIcon</string>
+    <string name="xposed_desc">HyperOS 4 单应用自定义图标模块（仅作用于系统桌面）</string>
+</resources>
