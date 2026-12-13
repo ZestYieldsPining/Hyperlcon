@@ -87,7 +87,7 @@
 - **验证结果**：
   - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过：7 个测试类共 **26 项单元测试全部通过**（0 失败 / 0 错误 / 0 跳过），`app-debug.apk` 构建成功，零编译警告。
   - `apksigner verify --print-certs` 校验通过（`CN=HyperIcon Debug`，SHA-256 `814f8c8c68756be2bf389cf19af57cf266ecb06a5b059e4330be3c8d882ea21d`）。
-  - `adb install -r app\build\outputs\apk\debug\app-debug.apk` 已成功安装至真机 `9d4fc366`（`Success`）。
+  - `adb install -r app\build\outputs\apk\debug\app-debug.apk` 已成功安装至测试真机（`Success`）。
 
 ### 阶段 4（2026-12-13）— 五线真机验收与 v1.0.0 封板
 - **已完成**：
