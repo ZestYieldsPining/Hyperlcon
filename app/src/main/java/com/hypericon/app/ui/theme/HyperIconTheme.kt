@@ -18,6 +18,8 @@ private val HyperIconLightColorScheme = lightColorScheme(
     onSurfaceVariant = Color(0xFF6E6E73),
     outline = Color(0xFFD2D2D7),
     outlineVariant = Color(0xFFE5E5EA),
+    error = Color(0xFFB3261E),
+    onError = Color(0xFFFFFFFF),
 )
 
 @Composable

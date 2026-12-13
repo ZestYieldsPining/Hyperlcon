@@ -1,34 +1,35 @@
 package com.hypericon.app.ui
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import com.highcapable.yukihookapi.YukiHookAPI
-import com.hypericon.app.BuildConfig
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hypericon.app.data.InstalledAppInfo
+import com.hypericon.app.ui.crop.IconCropScreen
 import com.hypericon.app.ui.theme.HyperIconTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private sealed interface HyperIconRoute {
+    data object AppList : HyperIconRoute
+    data class Cropper(val app: InstalledAppInfo, val imageUri: Uri) : HyperIconRoute
+    data object Settings : HyperIconRoute
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,96 +37,116 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             HyperIconTheme {
-                StageZeroScreen(isModuleActive = YukiHookAPI.Status.isModuleActive)
+                HyperIconRoot()
             }
         }
     }
 }
 
 @Composable
-private fun StageZeroScreen(isModuleActive: Boolean) {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(
-                text = "HyperIcon",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                text = "Xiaomi HyperOS 4 单应用自定义图标工具",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(16.dp),
-                    )
-                    .border(
-                        width = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(16.dp),
-                    )
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                StatusRow(label = "应用包名", value = BuildConfig.APPLICATION_ID)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                StatusRow(label = "当前版本", value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                StatusRow(
-                    label = "LSPosed 状态",
-                    value = if (isModuleActive) "已激活" else "未激活",
-                    valueColor = if (isModuleActive) Color(0xFF1E7E34) else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                StatusRow(label = "工程阶段", value = "阶段 0（工程骨架已就绪）")
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "作用域严格限定为 com.miui.home。后续阶段将依次接入数据与 Root 同步层、极简白灰 UI 与原生裁剪器，以及基于 docs/hook_targets.md 的桌面 Hook 模块。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusRow(
-    label: String,
-    value: String,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+private fun HyperIconRoot(
+    viewModel: HyperIconViewModel = viewModel(),
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = valueColor,
-        )
+    val uiState by viewModel.uiState.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var currentRoute by remember { mutableStateOf<HyperIconRoute>(HyperIconRoute.AppList) }
+    var pendingCropApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val targetApp = pendingCropApp
+        pendingCropApp = null
+        if (uri != null && targetApp != null) {
+            currentRoute = HyperIconRoute.Cropper(targetApp, uri)
+        }
+    }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup(uri)
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackup(uri)
+        }
+    }
+
+    LaunchedEffect(uiState.snackbarMessage) {
+        val msg = uiState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeSnackbar()
+    }
+
+    BackHandler(enabled = currentRoute !is HyperIconRoute.AppList && !uiState.isBusy) {
+        currentRoute = HyperIconRoute.AppList
+    }
+
+    when (val route = currentRoute) {
+        HyperIconRoute.AppList -> {
+            AppListScreen(
+                uiState = uiState,
+                iconLoader = viewModel.iconLoader,
+                snackbarHostState = snackbarHostState,
+                onSearchQueryChange = viewModel::updateSearchQuery,
+                onSelectFilter = viewModel::selectFilter,
+                onToggleGlobalEnabled = viewModel::toggleGlobalEnabled,
+                onSelectAppForCustomIcon = { app ->
+                    pendingCropApp = app
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+                onRestoreApp = viewModel::restoreDefaultIcon,
+                onResetCircuitBreaker = viewModel::resetCircuitBreaker,
+                onOpenSettings = { currentRoute = HyperIconRoute.Settings },
+                onFallbackRestartLauncher = viewModel::fallbackRestartLauncher,
+            )
+        }
+        is HyperIconRoute.Cropper -> {
+            IconCropScreen(
+                app = route.app,
+                imageUri = route.imageUri,
+                existingEntry = uiState.config.icons[route.app.key],
+                isSaving = uiState.isBusy,
+                onBack = { currentRoute = HyperIconRoute.AppList },
+                onSave = { pngBytes, bgHex, hideDualBadge ->
+                    viewModel.saveCustomIcon(
+                        app = route.app,
+                        pngBytes = pngBytes,
+                        backgroundColorHex = bgHex,
+                        hideDualBadge = hideDualBadge,
+                        onSaved = { currentRoute = HyperIconRoute.AppList },
+                    )
+                },
+            )
+        }
+        HyperIconRoute.Settings -> {
+            SettingsScreen(
+                uiState = uiState,
+                snackbarHostState = snackbarHostState,
+                onBack = { currentRoute = HyperIconRoute.AppList },
+                onResetCircuitBreaker = viewModel::resetCircuitBreaker,
+                onExportZipClick = {
+                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    exportZipLauncher.launch("HyperIcon_Backup_$timestamp.zip")
+                },
+                onImportZipClick = {
+                    importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
+                },
+                onFallbackRestartLauncher = viewModel::fallbackRestartLauncher,
+                onToggleDebugLog = viewModel::toggleDebugLog,
+                onRefreshLog = viewModel::refreshModuleLog,
+                onClearLog = viewModel::clearModuleLog,
+                onShowMessage = viewModel::showMessage,
+            )
+        }
     }
 }

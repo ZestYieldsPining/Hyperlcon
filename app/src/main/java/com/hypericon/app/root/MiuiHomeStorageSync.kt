@@ -286,6 +286,72 @@ class MiuiHomeStorageSync(
         execOrThrow("rm -f ${shellQuote(HyperIconProtocol.MODULE_LOG_PATH)}")
     }
 
+    /**
+     * Copies config.json and all custom PNGs from com.miui.home into [exportDir]
+     * with ownership fixed to the app UID so they can be archived into a SAF ZIP stream.
+     */
+    suspend fun exportAllToStagingDir(exportDir: File): Result<Int> = runCatching {
+        withContext(Dispatchers.IO) {
+            if (!exportDir.exists() && !exportDir.mkdirs()) {
+                throw IOException("Cannot create export staging directory: ${exportDir.absolutePath}")
+            }
+        }
+        val srcDirQuoted = shellQuote(HyperIconProtocol.CUSTOM_ICONS_DIR)
+        val dstDirQuoted = shellQuote(exportDir.absolutePath)
+        val cfgQuoted = shellQuote(HyperIconProtocol.CONFIG_PATH)
+        val dstCfgQuoted = shellQuote(File(exportDir, HyperIconProtocol.CONFIG_FILE_NAME).absolutePath)
+
+        execOrThrow(
+            "if [ -d $srcDirQuoted ]; then " +
+                "if [ -f $cfgQuoted ]; then cp $cfgQuoted $dstCfgQuoted; fi; " +
+                "for f in $srcDirQuoted/*.png; do [ -f \"\$f\" ] && cp \"\$f\" $dstDirQuoted/; done; " +
+                "chown -R $appUid:$appUid $dstDirQuoted; " +
+                "find $dstDirQuoted -maxdepth 1 -type f -exec chmod 600 {} +; " +
+                "fi",
+        )
+        withContext(Dispatchers.IO) {
+            exportDir.listFiles()?.count { it.isFile } ?: 0
+        }
+    }
+
+    /**
+     * Atomically restores validated PNGs and optional config.json from [importDir]
+     * into com.miui.home's custom_icons directory and repairs ownership/permissions/SELinux.
+     */
+    suspend fun restoreFromStagingDir(
+        importDir: File,
+        hasConfig: Boolean,
+        iconFileNames: List<String>,
+    ): Result<Int> = runCatching {
+        val validatedIcons = iconFileNames.distinct().filter { fileName ->
+            HyperIconProtocol.parseIconFileName(fileName) != null
+        }
+        if (validatedIcons.size != iconFileNames.distinct().size) {
+            throw IllegalArgumentException("Refusing to restore invalid icon filename")
+        }
+
+        val uidGid = resolveMiuiHomeUidGid().getOrThrow()
+        val commands = buildList {
+            add("mkdir -p ${shellQuote(HyperIconProtocol.CUSTOM_ICONS_DIR)}")
+            validatedIcons.forEach { fileName ->
+                val srcPath = File(importDir, fileName).absolutePath
+                val tmpPath = "${HyperIconProtocol.CUSTOM_ICONS_DIR}/.$fileName.tmp"
+                val dstPath = "${HyperIconProtocol.CUSTOM_ICONS_DIR}/$fileName"
+                add("cp ${shellQuote(srcPath)} ${shellQuote(tmpPath)}")
+                add("mv -f ${shellQuote(tmpPath)} ${shellQuote(dstPath)}")
+            }
+            if (hasConfig) {
+                val srcCfg = File(importDir, HyperIconProtocol.CONFIG_FILE_NAME).absolutePath
+                val tmpCfg = "${HyperIconProtocol.CUSTOM_ICONS_DIR}/.${HyperIconProtocol.CONFIG_FILE_NAME}.tmp"
+                add("cp ${shellQuote(srcCfg)} ${shellQuote(tmpCfg)}")
+                add("mv -f ${shellQuote(tmpCfg)} ${shellQuote(HyperIconProtocol.CONFIG_PATH)}")
+            }
+            addAll(buildPermissionRepairCommands(uidGid))
+        }
+        execOrThrow(*commands.toTypedArray())
+        validatedIcons.size
+    }
+
     fun buildPermissionRepairCommands(uidGid: String): List<String> {
         require(UID_GID_REGEX.matches(uidGid)) { "Invalid UID:GID '$uidGid'" }
         val dirQuoted = shellQuote(HyperIconProtocol.CUSTOM_ICONS_DIR)

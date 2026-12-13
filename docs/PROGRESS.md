@@ -8,7 +8,7 @@
 
 - [x] **阶段 0**：文档固化、Git 初始化与 Android 工程骨架
 - [x] **阶段 1**：数据层与 Root 同步底座（双通道应用列表、`config.json`、`libsu` 原子同步与 SELinux 修复、冷启动懒清理、兜底重启）
-- [ ] **阶段 2**：极简白灰风 UI、Compose Canvas 手势裁剪器、设置/环境体检/SAF ZIP 备份还原/日志预览
+- [x] **阶段 2**：极简白灰风 UI、Compose Canvas 手势裁剪器、设置/环境体检/SAF ZIP 备份还原/日志预览
 - [ ] **阶段 3**：LSPosed Hook 与原地无感刷新（前置条件：补全 `docs/hook_targets.md`）
 - [ ] **阶段 4**：真机联调与 `docs/ACCEPTANCE.md` 五线全项验收（通过后打 V1 Tag）
 
@@ -52,3 +52,24 @@
   - `.\gradlew.bat testDebugUnitTest --no-daemon` 通过：5 个测试类共 21 项单元测试全部通过（0 失败 / 0 错误 / 0 跳过）。
   - `.\gradlew.bat assembleDebug --no-daemon` 构建成功（`BUILD SUCCESSFUL`）。
   - 已确认 `HookEntry.kt` 未修改，V2 功能未提前介入。
+
+### 阶段 2（2026-12-13）— 极简白灰风 UI、原生手势裁剪器与 SAF 备份还原
+- **已完成**：
+  - 依赖扩展：接入 `androidx.compose.material:material-icons-core`（BOM 托管）与 `androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0`。
+  - Root 批量备份/还原扩展（`root/MiuiHomeStorageSync.kt`）：新增 `exportAllToStagingDir` 与 `restoreFromStagingDir`，支持全量自定义图标及 `config.json` 原子导出与还原（含属主/权限/`restorecon -R` 修复）。
+  - SAF ZIP 备份与还原（`backup/IconBackupManager.kt`）：`ZipBackupCodec` 与 `IconBackupManager`，内置 Zip Slip 路径校验、单文件与总解压体积上限（Zip Bomb 防护）、PNG 尺寸结构校验与 JSON 容错校验。
+  - 原生 Compose Canvas 手势裁剪器（`ui/crop/`）：
+    - `SquirclePath.kt`：澎湃 OS 4 超椭圆曲线数学建模（预览遮罩与导出烘焙共用同一 `Path`）。
+    - `EdgeColorExtractor.kt`：自动提取图片边缘透明区域外圈主色（防白线 Logo 隐身）。
+    - `IconCropRenderer.kt`：使用 `ImageDecoder`（`ALLOCATOR_SOFTWARE`）解码并基于 `PorterDuff.Mode.DST_IN` 抗锯齿烘焙 `512x512` 圆角透明四角 PNG。
+    - `IconCropScreen.kt`：双指缩放/单指平移、「铺满画布 / 85% 安全留白」一键预设、圆角曲率微调滑块、5 种垫色切换（纯白/浅灰/深灰/深黑/自动边缘主色）、双开角标开关（默认开启）与原生动态图标轻提示条。
+  - 主列表、设置排错与 ViewModel（`ui/`）：
+    - `AppIconLoader.kt`：UI 进程内轻量缩略图缓存（原应用图标 + 已同步预览图标）。
+    - `HyperIconViewModel.kt`：状态管理、冷启动懒清理单次触发、全局总开关切换、单应用替换/恢复、熔断重置、调试日志开关、SAF 导入导出与兜底重启。
+    - `AppListScreen.kt`：苹果极简白灰风列表页（全局开关、搜索栏、4 筛选标签 `全部`/`已替换`/`双开`/`系统`、原小图→新大图对比、快捷恢复默认、熔断横幅与右上角兜底菜单）。
+    - `SettingsScreen.kt`：环境体检卡（KernelSU / LSPosed / DexKit 缓存 / 熔断器）、SAF ZIP 备份还原、重启桌面兜底、详细调试日志开关（默认关闭）与日志刷新/一键复制/清空。
+    - `MainActivity.kt` & `HyperIconTheme.kt`：串联 `PickVisualMedia`、`CreateDocument`/`OpenDocument` 与三页状态路由。
+  - JVM 单元测试（`app/src/test/java/com/hypericon/app/`）：新增 `IconBackupManagerTest` 与 `CropMathAndEdgeColorTest`。
+- **验证结果**：
+  - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过：7 个测试类共 **27 项单元测试全部通过**（0 失败 / 0 错误 / 0 跳过），`app-debug.apk` 编译成功，自有源码零编译警告。
+  - 已确认 `HookEntry.kt` 未修改，V2 多画幅 UI 未提前介入。
