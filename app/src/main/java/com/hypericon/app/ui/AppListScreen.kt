@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.hypericon.app.data.CustomIconEntry
 import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.InstalledAppInfo
+import com.hypericon.app.widget.HyperOsPinPermissionHelper
 import java.io.File
 
 @Composable
@@ -92,6 +94,7 @@ fun AppListScreen(
             app = activePinDialog.app,
             initialSpan = activePinDialog.span,
             availableSpans = uiState.availableSpansByPkg[activePinDialog.app.packageName].orEmpty(),
+            isDesktopShortcutAllowed = uiState.health.isDesktopShortcutAllowed,
             onDismiss = {
                 manualPinTarget = null
                 if (uiState.pendingPinPrompt != null) {
@@ -568,9 +571,11 @@ private fun PinWidgetDialog(
     app: InstalledAppInfo,
     initialSpan: HyperIconProtocol.IconSpan,
     availableSpans: Set<HyperIconProtocol.IconSpan>,
+    isDesktopShortcutAllowed: Boolean?,
     onDismiss: () -> Unit,
     onConfirmPin: (HyperIconProtocol.IconSpan, Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     var selectedSpan by remember(app.packageName, initialSpan) { mutableStateOf(initialSpan) }
     var showLabel by remember(app.packageName) { mutableStateOf(false) }
 
@@ -592,6 +597,22 @@ private fun PinWidgetDialog(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+
+                if (isDesktopShortcutAllowed == false) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFFFFF4E5), RoundedCornerShape(10.dp))
+                            .border(0.5.dp, Color(0xFFE6C896), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "HyperOS 需要开启「桌面快捷方式」权限才能在应用内一键上桌；也可在桌面长按 → 添加小部件 → 搜索 HyperIcon 添加。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF663C00),
+                        )
+                    }
+                }
 
                 Text(
                     text = "初始网格尺寸（上桌后可长按拖动变形）",
@@ -690,11 +711,26 @@ private fun PinWidgetDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirmPin(selectedSpan, showLabel) },
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text("添加到桌面")
+            if (isDesktopShortcutAllowed == false) {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                HyperOsPinPermissionHelper.createOpenPermissionSettingsIntent(context),
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text("去开启权限")
+                }
+            } else {
+                Button(
+                    onClick = { onConfirmPin(selectedSpan, showLabel) },
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text("添加到桌面")
+                }
             }
         },
         dismissButton = {

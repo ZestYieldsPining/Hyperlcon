@@ -45,4 +45,24 @@ class WidgetSpanResolverTest {
             ),
         )
     }
+
+    @Test
+    fun `parseAppOpsOutput detects allow and ignore for MIUIOP 10017`() {
+        assertEquals(
+            true,
+            HyperOsPinPermissionHelper.parseAppOpsOutput(
+                listOf("Uid mode: COARSE_LOCATION: ignore", "MIUIOP(10017): allow; time=+2s ago"),
+            ),
+        )
+        assertEquals(
+            false,
+            HyperOsPinPermissionHelper.parseAppOpsOutput(
+                listOf("MIUIOP(10017): ignore; rejectTime=+51s125ms ago"),
+            ),
+        )
+        assertEquals(
+            null,
+            HyperOsPinPermissionHelper.parseAppOpsOutput(listOf("MIUIOP(10008): ignore")),
+        )
+    }
 }

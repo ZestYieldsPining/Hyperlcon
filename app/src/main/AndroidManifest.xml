@@ -7,6 +7,10 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- Required by HyperOS 4 MiuiHome AddItemUi when pinning static widgets from inside the app. -->
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
+    <uses-permission android:name="com.miui.home.launcher.permission.INSTALL_WIDGET" />
+
     <!-- Strictly no background services, no WorkManager, no static receivers, no battery-optimization exemption. -->
 
     <application

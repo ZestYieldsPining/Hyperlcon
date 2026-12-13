@@ -43,6 +43,7 @@ data class EnvironmentHealth(
     val activeDirContext: String = "",
     val activeOverrideCount: Int = 0,
     val deployedWidgetCount: Int = 0,
+    val isDesktopShortcutAllowed: Boolean? = null,
 )
 
 object HyperIconJson {

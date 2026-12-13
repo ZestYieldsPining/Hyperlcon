@@ -19,6 +19,7 @@ import com.hypericon.app.root.PngValidationResult
 import com.hypericon.app.root.PngValidator
 import com.hypericon.app.root.ThemeIconSync
 import com.hypericon.app.widget.HyperGridWidgetUpdater
+import com.hypericon.app.widget.HyperOsPinPermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -120,14 +121,22 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshWidgetHealth() {
         viewModelScope.launch {
+            val appCtx = getApplication<Application>()
             val config = vaultStore.readConfig()
             val count = withContext(Dispatchers.IO) {
-                HyperGridWidgetUpdater.getAllActiveWidgetIds(getApplication()).size
+                HyperGridWidgetUpdater.getAllActiveWidgetIds(appCtx).size
+            }
+            val shortcutAllowed = withContext(Dispatchers.IO) {
+                val root = if (_uiState.value.health.isRootGranted) shell else null
+                HyperOsPinPermissionHelper.checkDesktopShortcutPermission(appCtx, root)
             }
             _uiState.update { state ->
                 state.copy(
                     config = config,
-                    health = state.health.copy(deployedWidgetCount = count),
+                    health = state.health.copy(
+                        deployedWidgetCount = count,
+                        isDesktopShortcutAllowed = shortcutAllowed,
+                    ),
                 )
             }
         }
@@ -351,10 +360,25 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         showLabel: Boolean,
     ) {
         viewModelScope.launch {
+            val appCtx = getApplication<Application>()
+            val shortcutAllowed = withContext(Dispatchers.IO) {
+                val root = if (_uiState.value.health.isRootGranted) shell else null
+                HyperOsPinPermissionHelper.checkDesktopShortcutPermission(appCtx, root)
+            }
+            if (shortcutAllowed == false) {
+                _uiState.update { state ->
+                    state.copy(
+                        health = state.health.copy(isDesktopShortcutAllowed = false),
+                        snackbarMessage = "请先开启「桌面快捷方式」权限，或在桌面长按 → 添加小部件 → 搜索 HyperIcon",
+                    )
+                }
+                return@launch
+            }
+
             _uiState.update { it.copy(pendingPinPrompt = null) }
             val result = withContext(Dispatchers.IO) {
                 HyperGridWidgetUpdater.requestPinWidget(
-                    context = getApplication(),
+                    context = appCtx,
                     packageName = app.packageName,
                     span = span,
                     showLabel = showLabel,
@@ -363,8 +387,9 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             result.onSuccess { supported ->
                 _uiState.update {
                     it.copy(
+                        health = it.health.copy(isDesktopShortcutAllowed = shortcutAllowed),
                         snackbarMessage = if (supported) {
-                            "请在系统弹窗中确认添加 ${app.label}（${span.spanX}×${span.spanY}）"
+                            "已请求添加 ${app.label}（${span.spanX}×${span.spanY}），若未弹窗请检查「桌面快捷方式」权限"
                         } else {
                             "当前桌面不支持快捷添加，请长按桌面→添加小部件→搜索 HyperIcon"
                         },
@@ -581,6 +606,12 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         val widgetCount = withContext(Dispatchers.IO) {
             HyperGridWidgetUpdater.getAllActiveWidgetIds(getApplication()).size
         }
+        val shortcutAllowed = withContext(Dispatchers.IO) {
+            HyperOsPinPermissionHelper.checkDesktopShortcutPermission(
+                context = getApplication(),
+                shell = if (rootGranted) shell else null,
+            )
+        }
 
         return EnvironmentHealth(
             isRootGranted = rootGranted,
@@ -590,6 +621,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             activeDirContext = dirStatus?.selinuxContext.orEmpty(),
             activeOverrideCount = dirStatus?.pngCount ?: 0,
             deployedWidgetCount = widgetCount,
+            isDesktopShortcutAllowed = shortcutAllowed,
         )
     }
 
