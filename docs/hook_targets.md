@@ -54,3 +54,19 @@
 
 1. **双开空间 (`userId = 999`)**：原生主题目录按 `{packageName}.png` 匹配，主空间与双开分身共享同一自定义图标，无法在不接入 Native Hook 的前提下隐藏双开角标。
 2. **切主题恢复**：用户切换小米主题时，主题管理服务可能清理或覆盖 `/data/system/theme_magic/customized_icons/`。因此 `HyperIcon` 在自身私有目录 `files/hypericon_vault/` 持久化维护全量自定义 PNG 与 `config.json`，提供「重新应用全部图标」一键同步恢复。
+
+---
+
+## 4. V2 华容网格（多尺寸自定义图标）二进制勘测实证
+
+在对 `MiuiHome.apk`（`libapp.so`、`libapp_launcher.so`、`libnative_widget_sdk.so`、`AndroidManifest.xml`）进行进一步核查后，得出以下实证结论：
+
+### 4.1 为什么不直写原生大图标 (`data/system/theme/large_icons`)
+1. **配置与数据库强校验**：`libapp.so` 中原生大图标依赖 `runtime_largeicon.config`、`MamlIconsHelper`（`LargeIconModeRuntimeManager`）及 `ValidAppIconSizeShortcutMenu`，启动时 Rust 层 `libapp_launcher.so` 会执行 `check_big_icon_in_db` 校验。
+2. **无拖拽缩放手柄 & 数据库红线**：普通单图标在无 `.so` 注入下不开放桌面拖拽缩放框；修改 `launcher*.db` 的 `favorites.spanX/spanY` 既违背不碰桌面数据库红线，也会被 `mark remove item from db span_x or span_y is invalid` 回退或清除。
+3. **结论**：`/data/system/theme_magic/customized_icons/` 仅承载 **`1x1`（`512×512`）**，严禁写入 `2x1`/`1x2`/`2x2` 非方形贴图。
+
+### 4.2 零后台静态 AppWidget 通路（路线 W）原生能力实证
+1. **原生拖拽缩放框**：`libnative_widget_sdk.so` 与 `libapp.so` 完整支持标准 `AppWidgetProviderInfo` 的 `resizeMode="horizontal|vertical"`、`minResizeWidth/Height`、`maxResizeWidth/Height` 与 `WidgetResizeFrameManager` / `ResizeFrameController`，长按即可拖出桌面缩放手柄自由变形（`1x1` ↔ `2x1` ↔ `1x2` ↔ `2x2`）并回调 `onAppWidgetOptionsChanged`。
+2. **App 内一键钉选上桌**：`MiuiHome` 显式导出 `com.miui.home.launcher.AddItemActivity`（声明 `android.content.pm.action.CONFIRM_PIN_APPWIDGET`），支持 `AppWidgetManager.requestPinAppWidget()`（含 `EXTRA_APPWIDGET_PREVIEW` 实时预览）。
+3. **Binder 安全传图 (`Icon.createWithData`)**：`libapp.so` 原生实现了 `RemoteViews.setImageViewIcon` 字节解码与深色模式重绘（`setImageIcon data: decoding image from bytes`）。通过 `WidgetImageEncoder` 将传输负载严格限制在 `≤ 350 KB` 以内，彻底规避 Android Binder 1 MB 事务上限与重启后 URI 授权失效问题。

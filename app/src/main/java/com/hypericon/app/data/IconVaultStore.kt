@@ -10,12 +10,14 @@ import java.util.Locale
 
 /**
  * Local persistent vault inside HyperIcon's private filesDir (`files/hypericon_vault/`).
- * Stores config.json and all user-cropped 512x512 PNGs so icons survive Xiaomi theme switches
- * and can be previewed or ZIP-backed-up with zero Root overhead.
+ * Stores config.json and all user-cropped PNGs (1x1, 2x1, 1x2, 2x2) so icons survive
+ * Xiaomi theme switches and power both Route A 1x1 overrides and Route W Huaron Grid widgets.
  */
 class IconVaultStore(val vaultDir: File) {
 
     constructor(context: Context) : this(File(context.filesDir, HyperIconProtocol.VAULT_DIR_NAME))
+
+    private val configLock = Any()
 
     private val configFile: File
         get() = File(vaultDir, HyperIconProtocol.CONFIG_FILE_NAME)
@@ -23,20 +25,29 @@ class IconVaultStore(val vaultDir: File) {
     private val logFile: File
         get() = File(vaultDir, HyperIconProtocol.DIAGNOSTIC_LOG_FILE_NAME)
 
-    suspend fun readConfig(): HyperIconConfig = withContext(Dispatchers.IO) {
-        if (!configFile.exists()) return@withContext HyperIconConfig()
+    fun readConfigSync(): HyperIconConfig = synchronized(configLock) {
+        if (!configFile.exists()) return@synchronized HyperIconConfig()
         val raw = runCatching { configFile.readText(Charsets.UTF_8) }.getOrNull()
         HyperIconJson.decodeConfigOrDefault(raw)
     }
 
-    suspend fun writeConfig(config: HyperIconConfig) = withContext(Dispatchers.IO) {
+    fun writeConfigSync(config: HyperIconConfig) = synchronized(configLock) {
         ensureDir()
+        val normalized = HyperIconJson.normalizeConfig(config)
         val tmpFile = File(vaultDir, ".${HyperIconProtocol.CONFIG_FILE_NAME}.tmp")
-        tmpFile.writeText(HyperIconJson.encodeConfig(config), Charsets.UTF_8)
+        tmpFile.writeText(HyperIconJson.encodeConfig(normalized), Charsets.UTF_8)
         if (!tmpFile.renameTo(configFile)) {
             tmpFile.copyTo(configFile, overwrite = true)
             tmpFile.delete()
         }
+    }
+
+    suspend fun readConfig(): HyperIconConfig = withContext(Dispatchers.IO) {
+        readConfigSync()
+    }
+
+    suspend fun writeConfig(config: HyperIconConfig) = withContext(Dispatchers.IO) {
+        writeConfigSync(config)
     }
 
     suspend fun saveVaultIcon(
@@ -64,6 +75,57 @@ class IconVaultStore(val vaultDir: File) {
         return file.takeIf { it.isFile }
     }
 
+    /**
+     * Resolves the best vault PNG for a given [targetSpan], falling back to [fallbackSpan],
+     * then `1x1`, then any available span for [packageName].
+     */
+    fun resolveBestVaultFileForSpan(
+        packageName: String,
+        targetSpan: HyperIconProtocol.IconSpan,
+        fallbackSpan: HyperIconProtocol.IconSpan = HyperIconProtocol.IconSpan.SPAN_1X1,
+    ): File? {
+        if (!HyperIconProtocol.isValidPackageName(packageName)) return null
+        getVaultIconFile(packageName, targetSpan)?.let { return it }
+        if (fallbackSpan != targetSpan) {
+            getVaultIconFile(packageName, fallbackSpan)?.let { return it }
+        }
+        if (targetSpan != HyperIconProtocol.IconSpan.SPAN_1X1 &&
+            fallbackSpan != HyperIconProtocol.IconSpan.SPAN_1X1
+        ) {
+            getVaultIconFile(packageName, HyperIconProtocol.IconSpan.SPAN_1X1)?.let { return it }
+        }
+        for (span in HyperIconProtocol.IconSpan.entries) {
+            getVaultIconFile(packageName, span)?.let { return it }
+        }
+        return null
+    }
+
+    fun listAvailableSpans(packageName: String): List<HyperIconProtocol.IconSpan> {
+        if (!HyperIconProtocol.isValidPackageName(packageName)) return emptyList()
+        return HyperIconProtocol.IconSpan.entries.filter { getVaultIconFile(packageName, it) != null }
+    }
+
+    suspend fun listAllAvailableSpans(): Map<String, Set<HyperIconProtocol.IconSpan>> =
+        withContext(Dispatchers.IO) {
+            if (!vaultDir.isDirectory) return@withContext emptyMap()
+            val result = LinkedHashMap<String, LinkedHashSet<HyperIconProtocol.IconSpan>>()
+            vaultDir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                val parsed = HyperIconProtocol.parseVaultIconFileName(file.name) ?: return@forEach
+                result.getOrPut(parsed.packageName) { LinkedHashSet() }.add(parsed.span)
+            }
+            result
+        }
+
+    suspend fun deleteVaultIcon(
+        packageName: String,
+        span: HyperIconProtocol.IconSpan,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!HyperIconProtocol.isValidPackageName(packageName)) return@withContext false
+        val file = File(vaultDir, HyperIconProtocol.vaultIconFileName(packageName, span))
+        if (file.exists()) file.delete() else false
+    }
+
     suspend fun deleteVaultIcons(packageName: String): Unit = withContext(Dispatchers.IO) {
         if (!HyperIconProtocol.isValidPackageName(packageName)) return@withContext
         HyperIconProtocol.IconSpan.entries.forEach { span ->
@@ -82,15 +144,35 @@ class IconVaultStore(val vaultDir: File) {
             .orEmpty()
     }
 
+    /**
+     * Resolves representative preview PNGs for UI thumbnails (`activeSpan`, else `1x1`, else any span).
+     */
     suspend fun resolveActiveVaultFiles(config: HyperIconConfig): Map<String, File> =
         withContext(Dispatchers.IO) {
             val map = LinkedHashMap<String, File>(config.icons.size)
             for ((pkg, entry) in config.icons) {
                 if (!HyperIconProtocol.isValidPackageName(pkg)) continue
                 val span = HyperIconProtocol.IconSpan.fromCodeOrDefault(entry.activeSpan)
-                val file = getVaultIconFile(pkg, span) ?: getVaultIconFile(pkg)
+                val file = resolveBestVaultFileForSpan(pkg, targetSpan = span)
                 if (file != null) {
                     map[pkg] = file
+                }
+            }
+            map
+        }
+
+    /**
+     * Strictly resolves ONLY `1x1` (`512x512`) PNGs for Root sync into HyperOS 4's
+     * `/data/system/theme_magic/customized_icons/`. Never leaks `2x1`/`1x2`/`2x2` PNGs into track A.
+     */
+    suspend fun resolveActive1x1ThemeFiles(config: HyperIconConfig): Map<String, File> =
+        withContext(Dispatchers.IO) {
+            val map = LinkedHashMap<String, File>(config.icons.size)
+            for (pkg in config.icons.keys) {
+                if (!HyperIconProtocol.isValidPackageName(pkg)) continue
+                val file1x1 = getVaultIconFile(pkg, HyperIconProtocol.IconSpan.SPAN_1X1)
+                if (file1x1 != null) {
+                    map[pkg] = file1x1
                 }
             }
             map

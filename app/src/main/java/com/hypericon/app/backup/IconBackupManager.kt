@@ -225,14 +225,32 @@ class IconBackupManager(
                     }
                 }
 
-                val effectiveConfig = unpacked.config ?: vaultStore.readConfig()
-                if (unpacked.config != null) {
+                val existingConfig = vaultStore.readConfig()
+                val baseConfig = unpacked.config ?: existingConfig
+                // Preserve this device's live AppWidget bindings; never import foreign widgetIds.
+                val availableSpansMap = vaultStore.listAllAvailableSpans()
+                val refreshedIcons = baseConfig.icons.mapValues { (pkg, entry) ->
+                    val diskSpans = availableSpansMap[pkg].orEmpty().map { it.code }
+                    val mergedSpans = (entry.availableSpans + diskSpans)
+                        .mapNotNull { HyperIconProtocol.IconSpan.fromCodeOrNull(it) }
+                        .distinct()
+                        .sortedBy { it.ordinal }
+                        .map { it.code }
+                    entry.copy(availableSpans = mergedSpans)
+                }
+                val effectiveConfig = HyperIconJson.normalizeConfig(
+                    baseConfig.copy(
+                        icons = refreshedIcons,
+                        widgets = existingConfig.widgets,
+                    ),
+                )
+                if (unpacked.config != null || effectiveConfig != existingConfig) {
                     vaultStore.writeConfig(effectiveConfig)
                 }
 
                 val syncedCount = if (effectiveConfig.globalEnabled && themeIconSync.isRootGranted()) {
-                    val activeFiles = vaultStore.resolveActiveVaultFiles(effectiveConfig)
-                    themeIconSync.applyAllFromVault(activeFiles).getOrThrow()
+                    val active1x1Files = vaultStore.resolveActive1x1ThemeFiles(effectiveConfig)
+                    themeIconSync.applyAllFromVault(active1x1Files).getOrThrow()
                 } else {
                     0
                 }

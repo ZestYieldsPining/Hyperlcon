@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">HyperIcon</string>
+    <string name="widget_label_1x1">HyperIcon 华容网格 1×1</string>
+    <string name="widget_label_2x1">HyperIcon 华容网格 2×1</string>
+    <string name="widget_label_1x2">HyperIcon 华容网格 1×2</string>
+    <string name="widget_label_2x2">HyperIcon 华容网格 2×2</string>
+    <string name="widget_description">零后台静态自定义图标组件，支持桌面长按拖动手柄切换 1×1 / 2×1 / 1×2 / 2×2 尺寸</string>
 </resources>

@@ -175,6 +175,11 @@ fun SettingsScreen(
                     label = "本地图标仓库",
                     value = "已保存 ${uiState.config.icons.size} 个应用",
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                HealthRow(
+                    label = "华容网格组件",
+                    value = "已部署 ${uiState.health.deployedWidgetCount} 个（零后台静态模式）",
+                )
             }
 
             SectionCard(title = "切主题后一键恢复") {

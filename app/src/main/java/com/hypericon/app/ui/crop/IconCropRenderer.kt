@@ -26,7 +26,8 @@ data class CropTransformState(
 )
 
 /**
- * Shared transform and pixel-baking engine for both live Compose preview and 512x512 PNG export.
+ * Shared transform and pixel-baking engine for both live Compose preview and
+ * multi-span PNG export (`1x1`, `2x1`, `1x2`, `2x2`).
  */
 object IconCropRenderer {
 
@@ -34,16 +35,30 @@ object IconCropRenderer {
         sourceWidth: Int,
         sourceHeight: Int,
         preset: CropPreset,
+    ): CropTransformState = computePresetTransform(
+        sourceWidth = sourceWidth,
+        sourceHeight = sourceHeight,
+        canvasWidth = 1f,
+        canvasHeight = 1f,
+        preset = preset,
+    )
+
+    fun computePresetTransform(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        canvasWidth: Float,
+        canvasHeight: Float,
+        preset: CropPreset,
     ): CropTransformState {
-        if (sourceWidth <= 0 || sourceHeight <= 0) {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || canvasWidth <= 0f || canvasHeight <= 0f) {
             return CropTransformState(scale = 1f)
         }
         return when (preset) {
             CropPreset.SAFE_85 -> CropTransformState(scale = 0.85f)
             CropPreset.FILL -> {
-                val minSide = min(sourceWidth, sourceHeight).toFloat()
-                val maxSide = max(sourceWidth, sourceHeight).toFloat()
-                CropTransformState(scale = maxSide / minSide)
+                val baseScale = min(canvasWidth / sourceWidth.toFloat(), canvasHeight / sourceHeight.toFloat())
+                val coverScale = max(canvasWidth / sourceWidth.toFloat(), canvasHeight / sourceHeight.toFloat())
+                CropTransformState(scale = (coverScale / baseScale).coerceAtLeast(1f))
             }
         }
     }
@@ -53,19 +68,33 @@ object IconCropRenderer {
         sourceHeight: Int,
         canvasSize: Float,
         transform: CropTransformState,
+    ): Matrix = computeDrawMatrix(
+        sourceWidth = sourceWidth,
+        sourceHeight = sourceHeight,
+        canvasWidth = canvasSize,
+        canvasHeight = canvasSize,
+        transform = transform,
+    )
+
+    fun computeDrawMatrix(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        canvasWidth: Float,
+        canvasHeight: Float,
+        transform: CropTransformState,
     ): Matrix {
         val matrix = Matrix()
-        if (sourceWidth <= 0 || sourceHeight <= 0 || canvasSize <= 0f) {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || canvasWidth <= 0f || canvasHeight <= 0f) {
             return matrix
         }
-        val baseScale = min(canvasSize / sourceWidth.toFloat(), canvasSize / sourceHeight.toFloat())
+        val baseScale = min(canvasWidth / sourceWidth.toFloat(), canvasHeight / sourceHeight.toFloat())
         val effectiveScale = baseScale * transform.scale
 
         matrix.postTranslate(-sourceWidth / 2f, -sourceHeight / 2f)
         matrix.postScale(effectiveScale, effectiveScale)
         matrix.postTranslate(
-            canvasSize / 2f + transform.offsetXFraction * canvasSize,
-            canvasSize / 2f + transform.offsetYFraction * canvasSize,
+            canvasWidth / 2f + transform.offsetXFraction * canvasWidth,
+            canvasHeight / 2f + transform.offsetYFraction * canvasHeight,
         )
         return matrix
     }
@@ -101,6 +130,8 @@ object IconCropRenderer {
     ): ByteArray {
         val outWidth = span.exportWidth
         val outHeight = span.exportHeight
+        val outW = outWidth.toFloat()
+        val outH = outHeight.toFloat()
         val output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val mask = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
 
@@ -110,7 +141,13 @@ object IconCropRenderer {
                 color = 0xFFFFFFFF.toInt()
                 style = Paint.Style.FILL
             }
-            val squirclePath = SquirclePath.buildAndroidSquirclePath(outWidth.toFloat(), curvature)
+            val cornerUnitSide = SquirclePath.cornerUnitSideForSpan(outW, outH, span)
+            val squirclePath = SquirclePath.buildAndroidSquirclePath(
+                width = outW,
+                height = outH,
+                curvature = curvature,
+                cornerUnitSide = cornerUnitSide,
+            )
             maskCanvas.drawPath(squirclePath, maskPaint)
 
             val outputCanvas = Canvas(output)
@@ -119,7 +156,8 @@ object IconCropRenderer {
             val drawMatrix = computeDrawMatrix(
                 sourceWidth = source.width,
                 sourceHeight = source.height,
-                canvasSize = outWidth.toFloat(),
+                canvasWidth = outW,
+                canvasHeight = outH,
                 transform = transform,
             )
             val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)

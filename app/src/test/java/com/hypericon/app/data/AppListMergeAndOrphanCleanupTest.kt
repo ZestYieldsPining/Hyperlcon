@@ -137,4 +137,27 @@ class AppListMergeAndOrphanCleanupTest {
         assertTrue(File(vaultDir, "com.tencent.mm_1x1.png").exists())
         assertTrue(shellCalls.single().contains("/data/system/theme_magic/customized_icons/com.deleted.app.png"))
     }
+
+    @Test
+    fun `computePlan prunes widget bindings for uninstalled apps or inactive widget IDs`() {
+        val apps = listOf(
+            InstalledAppInfo("com.tencent.mm", "WeChat", false, hasDualApp = false, isDynamicIconApp = false),
+        )
+        val config = HyperIconConfig(
+            icons = mapOf("com.tencent.mm" to CustomIconEntry("com.tencent.mm")),
+            widgets = mapOf(
+                "10" to GridWidgetBinding("com.tencent.mm", "2x1"),
+                "11" to GridWidgetBinding("com.deleted.app", "1x1"),
+                "12" to GridWidgetBinding("com.tencent.mm", "2x2"),
+            ),
+        )
+        val plan = OrphanCleanupManager.computePlan(
+            apps = apps,
+            config = config,
+            vaultFiles = emptyList(),
+            activeWidgetIds = setOf(10, 11),
+        )
+        assertEquals(setOf("11", "12"), plan.orphanWidgetIds)
+        assertTrue(plan.hasOrphans)
+    }
 }

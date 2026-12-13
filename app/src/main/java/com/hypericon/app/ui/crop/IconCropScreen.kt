@@ -9,10 +9,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -65,10 +66,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hypericon.app.data.CustomIconEntry
+import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.InstalledAppInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.min
 
 private data class SwatchOption(
     val label: String,
@@ -80,13 +84,21 @@ fun IconCropScreen(
     app: InstalledAppInfo,
     imageUri: Uri,
     existingEntry: CustomIconEntry?,
+    existingSpans: Set<HyperIconProtocol.IconSpan> = emptySet(),
+    initialSpan: HyperIconProtocol.IconSpan = HyperIconProtocol.IconSpan.SPAN_1X1,
     defaultCurvature: Float,
     isSaving: Boolean,
     onBack: () -> Unit,
-    onSave: (pngBytes: ByteArray, backgroundColorHex: String, curvature: Float) -> Unit,
+    onSave: (
+        span: HyperIconProtocol.IconSpan,
+        pngBytes: ByteArray,
+        backgroundColorHex: String,
+        curvature: Float,
+    ) -> Unit,
 ) {
     val context = LocalContext.current
 
+    var selectedSpan by remember(imageUri, initialSpan) { mutableStateOf(initialSpan) }
     var decodedBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
     var decodeError by remember(imageUri) { mutableStateOf<String?>(null) }
     var autoEdgeArgb by remember(imageUri) { mutableIntStateOf(0xFFFFFFFF.toInt()) }
@@ -118,7 +130,13 @@ fun IconCropScreen(
                 EdgeColorExtractor.extractEdgeDominantColor(bmp)
             }
             autoEdgeArgb = edge
-            transform = IconCropRenderer.computePresetTransform(bmp.width, bmp.height, CropPreset.FILL)
+            transform = IconCropRenderer.computePresetTransform(
+                sourceWidth = bmp.width,
+                sourceHeight = bmp.height,
+                canvasWidth = selectedSpan.exportWidth.toFloat(),
+                canvasHeight = selectedSpan.exportHeight.toFloat(),
+                preset = CropPreset.FILL,
+            )
         }.onFailure { err ->
             decodeError = err.message ?: "无法读取所选图片"
         }
@@ -187,7 +205,7 @@ fun IconCropScreen(
                             }
                         }
                         Text(
-                            text = "${app.packageName} · 512×512 PNG",
+                            text = "${app.packageName} · ${selectedSpan.exportWidth}×${selectedSpan.exportHeight} PNG",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -203,8 +221,10 @@ fun IconCropScreen(
                                 transform = transform,
                                 backgroundColorArgb = selectedBgArgb,
                                 curvature = curvature,
+                                span = selectedSpan,
                             )
                             onSave(
+                                selectedSpan,
                                 pngBytes,
                                 EdgeColorExtractor.argbToHex(selectedBgArgb),
                                 curvature,
@@ -240,7 +260,7 @@ fun IconCropScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (app.isDynamicIconApp) {
+            if (app.isDynamicIconApp && selectedSpan == HyperIconProtocol.IconSpan.SPAN_1X1) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -249,112 +269,202 @@ fun IconCropScreen(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = "原生动态图标提示：替换后将显示为静态图标，恢复默认即可恢复动态效果。",
+                        text = "原生动态图标提示：替换 1×1 后将显示为静态图标，恢复默认即可恢复动态效果。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
 
-            // Interactive crop canvas
-            Box(
+            // 4-span segmented aspect-ratio switcher
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
-                contentAlignment = Alignment.Center,
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val bmp = decodedBitmap
-                when {
-                    decodeError != null -> {
-                        Text(
-                            text = decodeError.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                    bmp == null -> {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.5.dp,
-                        )
-                    }
-                    else -> {
-                        val nativePaint = remember {
-                            android.graphics.Paint(
-                                android.graphics.Paint.ANTI_ALIAS_FLAG or
-                                    android.graphics.Paint.FILTER_BITMAP_FLAG or
-                                    android.graphics.Paint.DITHER_FLAG,
+                HyperIconProtocol.IconSpan.entries.forEach { span ->
+                    val isSelected = selectedSpan == span
+                    val isAlreadySaved = span in existingSpans
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.background else Color.Transparent,
                             )
-                        }
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(imageUri) {
-                                    detectTransformGestures { _, pan, zoom, _ ->
-                                        val canvasDim = size.width.toFloat().coerceAtLeast(1f)
-                                        transform = transform.copy(
-                                            scale = (transform.scale * zoom).coerceIn(0.4f, 6.0f),
-                                            offsetXFraction = (transform.offsetXFraction + pan.x / canvasDim)
-                                                .coerceIn(-1.5f, 1.5f),
-                                            offsetYFraction = (transform.offsetYFraction + pan.y / canvasDim)
-                                                .coerceIn(-1.5f, 1.5f),
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        0.5.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(enabled = !isSaving) {
+                                if (selectedSpan != span) {
+                                    selectedSpan = span
+                                    decodedBitmap?.let { bmp ->
+                                        transform = IconCropRenderer.computePresetTransform(
+                                            sourceWidth = bmp.width,
+                                            sourceHeight = bmp.height,
+                                            canvasWidth = span.exportWidth.toFloat(),
+                                            canvasHeight = span.exportHeight.toFloat(),
+                                            preset = CropPreset.FILL,
                                         )
                                     }
-                                },
-                        ) {
-                            val side = size.minDimension
-                            val cell = side / 16f
-                            for (row in 0 until 16) {
-                                for (col in 0 until 16) {
-                                    val isDark = (row + col) % 2 == 1
-                                    drawRect(
-                                        color = if (isDark) Color(0xFFE5E5EA) else Color(0xFFF5F5F7),
-                                        topLeft = Offset(col * cell, row * cell),
-                                        size = Size(cell, cell),
-                                    )
                                 }
                             }
-
-                            val squircleCompose = SquirclePath
-                                .buildAndroidSquirclePath(side, curvature)
-                                .asComposePath()
-
-                            drawPath(
-                                path = squircleCompose,
-                                color = Color(selectedBgArgb),
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${span.spanX}:${span.spanY}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onBackground
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (isAlreadySaved) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) Color(0xFF1E7E34) else MaterialTheme.colorScheme.secondary,
+                                    ),
                             )
+                        }
+                    }
+                }
+            }
 
-                            drawIntoCanvas { canvas ->
-                                canvas.save()
-                                canvas.clipPath(squircleCompose)
-                                val matrix = IconCropRenderer.computeDrawMatrix(
-                                    sourceWidth = bmp.width,
-                                    sourceHeight = bmp.height,
-                                    canvasSize = side,
-                                    transform = transform,
+            // Bounded interactive multi-aspect crop canvas
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(296.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val targetRatio = selectedSpan.spanX.toFloat() / selectedSpan.spanY.toFloat()
+                val containerRatio = maxWidth / maxHeight
+                val canvasWidthDp = if (containerRatio > targetRatio) maxHeight * targetRatio else maxWidth
+                val canvasHeightDp = if (containerRatio > targetRatio) maxHeight else maxWidth / targetRatio
+
+                Box(
+                    modifier = Modifier
+                        .size(canvasWidthDp, canvasHeightDp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val bmp = decodedBitmap
+                    when {
+                        decodeError != null -> {
+                            Text(
+                                text = decodeError.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                        bmp == null -> {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.5.dp,
+                            )
+                        }
+                        else -> {
+                            val nativePaint = remember {
+                                android.graphics.Paint(
+                                    android.graphics.Paint.ANTI_ALIAS_FLAG or
+                                        android.graphics.Paint.FILTER_BITMAP_FLAG or
+                                        android.graphics.Paint.DITHER_FLAG,
                                 )
-                                canvas.nativeCanvas.drawBitmap(bmp, matrix, nativePaint)
-                                canvas.restore()
                             }
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(imageUri, selectedSpan) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            val canvasW = size.width.toFloat().coerceAtLeast(1f)
+                                            val canvasH = size.height.toFloat().coerceAtLeast(1f)
+                                            transform = transform.copy(
+                                                scale = (transform.scale * zoom).coerceIn(0.4f, 6.0f),
+                                                offsetXFraction = (transform.offsetXFraction + pan.x / canvasW)
+                                                    .coerceIn(-1.5f, 1.5f),
+                                                offsetYFraction = (transform.offsetYFraction + pan.y / canvasH)
+                                                    .coerceIn(-1.5f, 1.5f),
+                                            )
+                                        }
+                                    },
+                            ) {
+                                val w = size.width
+                                val h = size.height
+                                val cell = min(w, h) / 14f
+                                val rows = ceil(h / cell).toInt()
+                                val cols = ceil(w / cell).toInt()
+                                for (row in 0 until rows) {
+                                    for (col in 0 until cols) {
+                                        val isDark = (row + col) % 2 == 1
+                                        drawRect(
+                                            color = if (isDark) Color(0xFFE5E5EA) else Color(0xFFF5F5F7),
+                                            topLeft = Offset(col * cell, row * cell),
+                                            size = Size(cell, cell),
+                                        )
+                                    }
+                                }
 
-                            val fullRect = Path().apply {
-                                addRect(androidx.compose.ui.geometry.Rect(0f, 0f, side, side))
+                                val unitSide = SquirclePath.cornerUnitSideForSpan(w, h, selectedSpan)
+                                val squircleCompose = SquirclePath
+                                    .buildAndroidSquirclePath(w, h, curvature, unitSide)
+                                    .asComposePath()
+
+                                drawPath(
+                                    path = squircleCompose,
+                                    color = Color(selectedBgArgb),
+                                )
+
+                                drawIntoCanvas { canvas ->
+                                    canvas.save()
+                                    canvas.clipPath(squircleCompose)
+                                    val matrix = IconCropRenderer.computeDrawMatrix(
+                                        sourceWidth = bmp.width,
+                                        sourceHeight = bmp.height,
+                                        canvasWidth = w,
+                                        canvasHeight = h,
+                                        transform = transform,
+                                    )
+                                    canvas.nativeCanvas.drawBitmap(bmp, matrix, nativePaint)
+                                    canvas.restore()
+                                }
+
+                                val fullRect = Path().apply {
+                                    addRect(Rect(0f, 0f, w, h))
+                                }
+                                val outerScrim = Path.combine(PathOperation.Difference, fullRect, squircleCompose)
+                                drawPath(
+                                    path = outerScrim,
+                                    color = Color.Black.copy(alpha = 0.14f),
+                                )
+
+                                drawPath(
+                                    path = squircleCompose,
+                                    color = Color(0xFFD2D2D7),
+                                    style = Stroke(width = 2f),
+                                )
                             }
-                            val outerScrim = Path.combine(PathOperation.Difference, fullRect, squircleCompose)
-                            drawPath(
-                                path = outerScrim,
-                                color = Color.Black.copy(alpha = 0.14f),
-                            )
-
-                            drawPath(
-                                path = squircleCompose,
-                                color = Color(0xFFD2D2D7),
-                                style = Stroke(width = 2f),
-                            )
                         }
                     }
                 }
@@ -368,9 +478,11 @@ fun IconCropScreen(
                     onClick = {
                         val bmp = decodedBitmap ?: return@OutlinedButton
                         transform = IconCropRenderer.computePresetTransform(
-                            bmp.width,
-                            bmp.height,
-                            CropPreset.FILL,
+                            sourceWidth = bmp.width,
+                            sourceHeight = bmp.height,
+                            canvasWidth = selectedSpan.exportWidth.toFloat(),
+                            canvasHeight = selectedSpan.exportHeight.toFloat(),
+                            preset = CropPreset.FILL,
                         )
                     },
                     enabled = decodedBitmap != null,
@@ -383,9 +495,11 @@ fun IconCropScreen(
                     onClick = {
                         val bmp = decodedBitmap ?: return@OutlinedButton
                         transform = IconCropRenderer.computePresetTransform(
-                            bmp.width,
-                            bmp.height,
-                            CropPreset.SAFE_85,
+                            sourceWidth = bmp.width,
+                            sourceHeight = bmp.height,
+                            canvasWidth = selectedSpan.exportWidth.toFloat(),
+                            canvasHeight = selectedSpan.exportHeight.toFloat(),
+                            preset = CropPreset.SAFE_85,
                         )
                     },
                     enabled = decodedBitmap != null,
@@ -495,7 +609,11 @@ fun IconCropScreen(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = "检测到该应用存在双开分身，更换后主空间与双开将同步使用此图标。",
+                        text = if (selectedSpan == HyperIconProtocol.IconSpan.SPAN_1X1) {
+                            "检测到该应用存在双开分身，更换 1×1 后主空间与双开将同步使用此图标。"
+                        } else {
+                            "双开分身继续使用 1×1 同步换标；2:1 / 1:2 / 2:2 华容网格组件专用于主空间应用（零后台直启）。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

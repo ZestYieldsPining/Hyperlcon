@@ -1,6 +1,9 @@
 package com.hypericon.app.root
 
+import com.hypericon.app.data.CustomIconEntry
+import com.hypericon.app.data.HyperIconConfig
 import com.hypericon.app.data.HyperIconProtocol
+import com.hypericon.app.data.IconVaultStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -80,5 +83,33 @@ class ThemeIconSyncAndRefreshTest {
         )
         assertEquals("am force-stop com.miui.home", executed[1])
         assertTrue(executed.none { it.contains("pm clear") || it.contains("launcher") })
+    }
+
+    @Test
+    fun `resolveActive1x1ThemeFiles strictly excludes 2x1, 1x2, and 2x2 PNGs from Route A theme sync`() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_strict_1x1")
+        val store = IconVaultStore(vaultDir)
+        store.saveVaultIcon("com.example.both", HyperIconProtocol.IconSpan.SPAN_1X1, PngValidatorTest.buildMinimalPng(512, 512))
+        store.saveVaultIcon("com.example.both", HyperIconProtocol.IconSpan.SPAN_2X1, PngValidatorTest.buildMinimalPng(1024, 512))
+        store.saveVaultIcon("com.example.widgetonly", HyperIconProtocol.IconSpan.SPAN_2X2, PngValidatorTest.buildMinimalPng(1024, 1024))
+
+        val config = HyperIconConfig(
+            icons = mapOf(
+                "com.example.both" to CustomIconEntry(
+                    packageName = "com.example.both",
+                    activeSpan = "2x1",
+                    availableSpans = listOf("1x1", "2x1"),
+                ),
+                "com.example.widgetonly" to CustomIconEntry(
+                    packageName = "com.example.widgetonly",
+                    activeSpan = "2x2",
+                    availableSpans = listOf("2x2"),
+                ),
+            ),
+        )
+
+        val themeFiles = store.resolveActive1x1ThemeFiles(config)
+        assertEquals(setOf("com.example.both"), themeFiles.keys)
+        assertEquals("com.example.both_1x1.png", themeFiles.getValue("com.example.both").name)
     }
 }
