@@ -37,7 +37,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,9 +80,10 @@ fun IconCropScreen(
     app: InstalledAppInfo,
     imageUri: Uri,
     existingEntry: CustomIconEntry?,
+    defaultCurvature: Float,
     isSaving: Boolean,
     onBack: () -> Unit,
-    onSave: (pngBytes: ByteArray, backgroundColorHex: String, hideDualBadge: Boolean) -> Unit,
+    onSave: (pngBytes: ByteArray, backgroundColorHex: String, curvature: Float) -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -92,16 +92,18 @@ fun IconCropScreen(
     var autoEdgeArgb by remember(imageUri) { mutableIntStateOf(0xFFFFFFFF.toInt()) }
 
     var transform by remember(imageUri) { mutableStateOf(CropTransformState(scale = 1f)) }
-    var curvature by remember(imageUri) { mutableFloatStateOf(SquirclePath.DEFAULT_CURVATURE) }
+    var curvature by remember(imageUri, existingEntry, defaultCurvature) {
+        mutableFloatStateOf(
+            (existingEntry?.cornerCurvature ?: defaultCurvature)
+                .coerceIn(SquirclePath.MIN_CURVATURE, SquirclePath.MAX_CURVATURE),
+        )
+    }
     var selectedBgArgb by remember(imageUri, existingEntry) {
         mutableIntStateOf(
             EdgeColorExtractor.parseHexOrDefault(
                 existingEntry?.backgroundColorHex ?: "#FFFFFF",
             ),
         )
-    }
-    var hideDualBadge by remember(app.key, existingEntry) {
-        mutableStateOf(existingEntry?.hideDualBadge ?: true)
     }
 
     LaunchedEffect(imageUri) {
@@ -170,9 +172,9 @@ fun IconCropScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (app.isDualApp) {
+                            if (app.hasDualApp) {
                                 Text(
-                                    text = "双开",
+                                    text = "含双开",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
@@ -205,7 +207,7 @@ fun IconCropScreen(
                             onSave(
                                 pngBytes,
                                 EdgeColorExtractor.argbToHex(selectedBgArgb),
-                                hideDualBadge,
+                                curvature,
                             )
                         },
                         enabled = decodedBitmap != null && !isSaving,
@@ -288,7 +290,6 @@ fun IconCropScreen(
                                     android.graphics.Paint.DITHER_FLAG,
                             )
                         }
-                        // Touch gesture canvas
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -306,7 +307,6 @@ fun IconCropScreen(
                                 },
                         ) {
                             val side = size.minDimension
-                            // Subtle checkerboard for transparent corners outside the mask
                             val cell = side / 16f
                             for (row in 0 until 16) {
                                 for (col in 0 until 16) {
@@ -323,13 +323,11 @@ fun IconCropScreen(
                                 .buildAndroidSquirclePath(side, curvature)
                                 .asComposePath()
 
-                            // Fill background inside squircle
                             drawPath(
                                 path = squircleCompose,
                                 color = Color(selectedBgArgb),
                             )
 
-                            // Draw transformed source bitmap clipped to squircle
                             drawIntoCanvas { canvas ->
                                 canvas.save()
                                 canvas.clipPath(squircleCompose)
@@ -343,7 +341,6 @@ fun IconCropScreen(
                                 canvas.restore()
                             }
 
-                            // Dim outer region slightly so the baked HyperOS 4 silhouette stands out clearly
                             val fullRect = Path().apply {
                                 addRect(androidx.compose.ui.geometry.Rect(0f, 0f, side, side))
                             }
@@ -363,7 +360,6 @@ fun IconCropScreen(
                 }
             }
 
-            // Preset buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -400,7 +396,6 @@ fun IconCropScreen(
                 }
             }
 
-            // Curvature slider card
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -437,7 +432,6 @@ fun IconCropScreen(
                 )
             }
 
-            // Background fill swatches
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -492,31 +486,18 @@ fun IconCropScreen(
                 }
             }
 
-            if (app.isDualApp) {
-                Row(
+            if (app.hasDualApp) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
-                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "隐藏双开右下角角标",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "默认开启，使双开图标保持完整视觉",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = hideDualBadge,
-                        onCheckedChange = { hideDualBadge = it },
+                    Text(
+                        text = "检测到该应用存在双开分身，更换后主空间与双开将同步使用此图标。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

@@ -10,30 +10,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Dual-channel application loader:
- * - Main space (userId = 0) via standard LauncherApps API.
- * - Dual space (userId = 999) via Root `pm list packages --user 999`, reusing main-space labels/icons.
+ * Loads launchable apps via LauncherApps and annotates packages that also have a
+ * HyperOS Dual App clone (userId = 999) when Root is available.
  */
 class AppListRepository(
     private val context: Context,
     private val shell: RootShellClient = LibsuRootShellClient(),
 ) {
 
-    suspend fun loadAllApps(): DualChannelLoadResult {
+    suspend fun loadAllApps(queryDualSpace: Boolean = true): DualChannelLoadResult {
         val mainApps = loadMainApps()
+        if (!queryDualSpace) {
+            return DualChannelLoadResult(
+                apps = mainApps,
+                dualQuerySucceeded = false,
+                dualAppCount = 0,
+            )
+        }
+
         val dualResult = shell.exec("pm list packages --user ${HyperIconProtocol.USER_ID_DUAL}")
-        val dualChannelSucceeded = dualResult.isSuccess
-        val dualPackages = if (dualChannelSucceeded) {
+        val dualSucceeded = dualResult.isSuccess
+        val dualPackages = if (dualSucceeded) {
             parsePmListPackagesOutput(dualResult.stdout)
         } else {
             emptySet()
         }
-        val mergedApps = mergeDualApps(mainApps, dualPackages)
-        val dualCount = mergedApps.count { it.isDualApp }
+        val annotated = annotateDualApps(mainApps, dualPackages)
         return DualChannelLoadResult(
-            apps = mergedApps,
-            dualChannelSucceeded = dualChannelSucceeded,
-            dualPackageCount = dualCount,
+            apps = annotated,
+            dualQuerySucceeded = dualSucceeded,
+            dualAppCount = annotated.count { it.hasDualApp },
         )
     }
 
@@ -56,10 +62,9 @@ class AppListRepository(
             result.add(
                 InstalledAppInfo(
                     packageName = pkg,
-                    userId = HyperIconProtocol.USER_ID_MAIN,
                     label = label,
                     isSystemApp = isSystem,
-                    isDualApp = false,
+                    hasDualApp = false,
                     isDynamicIconApp = DynamicIconPackages.isDynamic(pkg),
                 ),
             )
@@ -86,31 +91,14 @@ class AppListRepository(
             return packages
         }
 
-        fun mergeDualApps(
+        fun annotateDualApps(
             mainApps: List<InstalledAppInfo>,
             dualPackages: Set<String>,
         ): List<InstalledAppInfo> {
             if (dualPackages.isEmpty()) return mainApps
-            val mainByPackage = mainApps.associateBy { it.packageName }
-            val combined = ArrayList<InstalledAppInfo>(mainApps.size + dualPackages.size)
-            combined.addAll(mainApps)
-
-            for (pkg in dualPackages) {
-                val mainEntry = mainByPackage[pkg] ?: continue
-                combined.add(
-                    mainEntry.copy(
-                        userId = HyperIconProtocol.USER_ID_DUAL,
-                        isDualApp = true,
-                    ),
-                )
+            return mainApps.map { app ->
+                if (app.packageName in dualPackages) app.copy(hasDualApp = true) else app
             }
-
-            combined.sortWith(
-                compareBy<InstalledAppInfo> { it.label.lowercase() }
-                    .thenBy { it.packageName }
-                    .thenBy { it.userId },
-            )
-            return combined
         }
     }
 }

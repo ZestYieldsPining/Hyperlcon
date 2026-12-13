@@ -3,9 +3,10 @@ package com.hypericon.app.backup
 import com.hypericon.app.data.HyperIconConfig
 import com.hypericon.app.data.HyperIconJson
 import com.hypericon.app.data.HyperIconProtocol
-import com.hypericon.app.root.MiuiHomeStorageSync
+import com.hypericon.app.data.IconVaultStore
 import com.hypericon.app.root.PngValidationResult
 import com.hypericon.app.root.PngValidator
+import com.hypericon.app.root.ThemeIconSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -25,7 +26,7 @@ object ZipBackupCodec {
     const val MAX_ENTRY_COUNT = 1000
 
     data class ZipUnpackResult(
-        val hasConfig: Boolean,
+        val config: HyperIconConfig?,
         val iconFileNames: List<String>,
         val skippedEntries: Int,
     )
@@ -35,7 +36,7 @@ object ZipBackupCodec {
             ?.filter { file ->
                 file.isFile && (
                     file.name == HyperIconProtocol.CONFIG_FILE_NAME ||
-                        HyperIconProtocol.parseIconFileName(file.name) != null
+                        HyperIconProtocol.parseVaultIconFileName(file.name) != null
                     )
             }
             ?.sortedBy { it.name }
@@ -63,8 +64,8 @@ object ZipBackupCodec {
             throw IOException("Cannot create unpack directory: ${targetDir.absolutePath}")
         }
 
-        var hasConfig = false
-        val iconFileNames = ArrayList<String>()
+        var normalizedConfig: HyperIconConfig? = null
+        val iconFileNames = LinkedHashSet<String>()
         var skippedEntries = 0
         var entryCount = 0
         var totalBytesRead = 0L
@@ -99,10 +100,11 @@ object ZipBackupCodec {
                             skippedEntries++
                             continue
                         }
-                        File(targetDir, HyperIconProtocol.CONFIG_FILE_NAME).writeBytes(bytes)
-                        hasConfig = true
+                        normalizedConfig = HyperIconJson.normalizeConfig(parsedConfig)
+                        File(targetDir, HyperIconProtocol.CONFIG_FILE_NAME)
+                            .writeText(HyperIconJson.encodeConfig(normalizedConfig), Charsets.UTF_8)
                     } else {
-                        val parsedName = HyperIconProtocol.parseIconFileName(name)
+                        val parsedName = HyperIconProtocol.parseVaultIconFileName(name)
                         if (parsedName == null) {
                             skippedEntries++
                             continue
@@ -118,8 +120,17 @@ object ZipBackupCodec {
                             skippedEntries++
                             continue
                         }
-                        File(targetDir, name).writeBytes(bytes)
-                        iconFileNames.add(name)
+                        val normalizedName = HyperIconProtocol.vaultIconFileName(
+                            parsedName.packageName,
+                            parsedName.span,
+                        )
+                        val outFile = File(targetDir, normalizedName)
+                        // If a legacy backup contains both userId=0 and userId=999, keep main user (0) over dual (999)
+                        if (parsedName.legacyUserId == HyperIconProtocol.USER_ID_DUAL && outFile.exists()) {
+                            continue
+                        }
+                        outFile.writeBytes(bytes)
+                        iconFileNames.add(normalizedName)
                     }
                 } finally {
                     zis.closeEntry()
@@ -128,8 +139,8 @@ object ZipBackupCodec {
         }
 
         return ZipUnpackResult(
-            hasConfig = hasConfig,
-            iconFileNames = iconFileNames.distinct(),
+            config = normalizedConfig,
+            iconFileNames = iconFileNames.toList(),
             skippedEntries = skippedEntries,
         )
     }
@@ -139,11 +150,6 @@ object ZipBackupCodec {
         return name.contains('/') || name.contains('\\') || name.contains("..")
     }
 
-    /**
-     * Reads up to [maxEntryBytes] from the current ZIP entry.
-     * Returns null if the single entry exceeds [maxEntryBytes]; throws if total archive bytes
-     * exceed [MAX_TOTAL_UNCOMPRESSED_BYTES] (Zip Bomb protection).
-     */
     private fun readBoundedEntry(
         zis: ZipInputStream,
         maxEntryBytes: Int,
@@ -172,7 +178,8 @@ object ZipBackupCodec {
 
 class IconBackupManager(
     private val cacheDir: File,
-    private val storageSync: MiuiHomeStorageSync,
+    private val vaultStore: IconVaultStore,
+    private val themeIconSync: ThemeIconSync,
 ) {
     data class BackupExportReport(
         val exportedFileCount: Int,
@@ -181,21 +188,19 @@ class IconBackupManager(
     data class BackupImportReport(
         val restoredConfig: Boolean,
         val restoredIconCount: Int,
+        val syncedToThemeDir: Int,
         val skippedEntries: Int,
     )
 
     suspend fun exportBackupToStream(outputStream: OutputStream): Result<BackupExportReport> =
         runCatching {
-            val tempDir = createTempDirectory("backup_export_")
-            try {
-                storageSync.exportAllToStagingDir(tempDir).getOrThrow()
-                val packed = withContext(Dispatchers.IO) {
-                    ZipBackupCodec.packDirectoryToZip(tempDir, outputStream)
+            val packed = withContext(Dispatchers.IO) {
+                if (!vaultStore.vaultDir.exists()) {
+                    vaultStore.vaultDir.mkdirs()
                 }
-                BackupExportReport(exportedFileCount = packed)
-            } finally {
-                tempDir.deleteRecursively()
+                ZipBackupCodec.packDirectoryToZip(vaultStore.vaultDir, outputStream)
             }
+            BackupExportReport(exportedFileCount = packed)
         }
 
     suspend fun importBackupFromStream(inputStream: InputStream): Result<BackupImportReport> =
@@ -205,18 +210,37 @@ class IconBackupManager(
                 val unpacked = withContext(Dispatchers.IO) {
                     ZipBackupCodec.unpackZipToDirectory(inputStream, tempDir)
                 }
-                if (!unpacked.hasConfig && unpacked.iconFileNames.isEmpty()) {
+                if (unpacked.config == null && unpacked.iconFileNames.isEmpty()) {
                     throw IllegalArgumentException("备份包内未找到有效的 config.json 或自定义图标 PNG")
                 }
-                val restoredIcons = storageSync.restoreFromStagingDir(
-                    importDir = tempDir,
-                    hasConfig = unpacked.hasConfig,
-                    iconFileNames = unpacked.iconFileNames,
-                ).getOrThrow()
+
+                withContext(Dispatchers.IO) {
+                    if (!vaultStore.vaultDir.exists()) {
+                        vaultStore.vaultDir.mkdirs()
+                    }
+                    for (fileName in unpacked.iconFileNames) {
+                        val src = File(tempDir, fileName)
+                        val dst = File(vaultStore.vaultDir, fileName)
+                        src.copyTo(dst, overwrite = true)
+                    }
+                }
+
+                val effectiveConfig = unpacked.config ?: vaultStore.readConfig()
+                if (unpacked.config != null) {
+                    vaultStore.writeConfig(effectiveConfig)
+                }
+
+                val syncedCount = if (effectiveConfig.globalEnabled && themeIconSync.isRootGranted()) {
+                    val activeFiles = vaultStore.resolveActiveVaultFiles(effectiveConfig)
+                    themeIconSync.applyAllFromVault(activeFiles).getOrThrow()
+                } else {
+                    0
+                }
 
                 BackupImportReport(
-                    restoredConfig = unpacked.hasConfig,
-                    restoredIconCount = restoredIcons,
+                    restoredConfig = unpacked.config != null,
+                    restoredIconCount = unpacked.iconFileNames.size,
+                    syncedToThemeDir = syncedCount,
                     skippedEntries = unpacked.skippedEntries,
                 )
             } finally {

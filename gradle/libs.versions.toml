@@ -1,7 +1,6 @@
 [versions]
 agp = "9.5.0"
 kotlin = "2.2.10"
-ksp = "2.3.15"
 composeBom = "2026.02.01"
 coreKtx = "1.18.0"
 activityCompose = "1.12.2"
@@ -9,9 +8,6 @@ lifecycleRuntimeKtx = "2.10.0"
 kotlinxSerializationJson = "1.8.1"
 kotlinxCoroutines = "1.10.2"
 junit = "4.13.2"
-yukihook = "1.3.1"
-xposedApi = "82"
-dexkit = "2.3.1"
 libsu = "6.0.0"
 
 [libraries]
@@ -32,14 +28,9 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
-yukihook-api = { group = "com.highcapable.yukihookapi", name = "api", version.ref = "yukihook" }
-yukihook-ksp = { group = "com.highcapable.yukihookapi", name = "ksp-xposed", version.ref = "yukihook" }
-xposed-api = { group = "de.robv.android.xposed", name = "api", version.ref = "xposedApi" }
-dexkit = { group = "org.luckypray", name = "dexkit", version.ref = "dexkit" }
 libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref = "libsu" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

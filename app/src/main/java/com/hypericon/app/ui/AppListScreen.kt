@@ -28,8 +28,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -45,7 +43,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -54,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -75,9 +71,10 @@ fun AppListScreen(
     onToggleGlobalEnabled: (Boolean) -> Unit,
     onSelectAppForCustomIcon: (InstalledAppInfo) -> Unit,
     onRestoreApp: (InstalledAppInfo) -> Unit,
-    onResetCircuitBreaker: () -> Unit,
+    onReapplyAll: () -> Unit,
+    onRefreshNow: () -> Unit,
     onOpenSettings: () -> Unit,
-    onFallbackRestartLauncher: () -> Unit,
+    onFallbackForceStopLauncher: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
@@ -92,8 +89,8 @@ fun AppListScreen(
         uiState.apps.filter { app ->
             val matchesFilter = when (uiState.selectedFilter) {
                 AppFilter.ALL -> true
-                AppFilter.REPLACED -> app.key in uiState.config.icons
-                AppFilter.DUAL -> app.isDualApp
+                AppFilter.REPLACED -> app.packageName in uiState.config.icons
+                AppFilter.DUAL -> app.hasDualApp
                 AppFilter.SYSTEM -> app.isSystemApp
             }
             if (!matchesFilter) return@filter false
@@ -105,8 +102,8 @@ fun AppListScreen(
     val counts = remember(uiState.apps, uiState.config.icons) {
         mapOf(
             AppFilter.ALL to uiState.apps.size,
-            AppFilter.REPLACED to uiState.apps.count { it.key in uiState.config.icons },
-            AppFilter.DUAL to uiState.apps.count { it.isDualApp },
+            AppFilter.REPLACED to uiState.apps.count { it.packageName in uiState.config.icons },
+            AppFilter.DUAL to uiState.apps.count { it.hasDualApp },
             AppFilter.SYSTEM to uiState.apps.count { it.isSystemApp },
         )
     }
@@ -115,10 +112,10 @@ fun AppListScreen(
         AlertDialog(
             onDismissRequest = { showRestartConfirm = false },
             containerColor = MaterialTheme.colorScheme.background,
-            title = { Text("重启桌面生效", fontWeight = FontWeight.SemiBold) },
+            title = { Text("强行重启桌面（兜底）", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "仅清理 com.miui.home 图标缓存并重新启动桌面进程，不会重置桌面布局或清理数据。",
+                    "将执行 am force-stop com.miui.home 使系统重新拉起桌面，不会重置桌面布局或清理数据库。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -127,7 +124,7 @@ fun AppListScreen(
                 TextButton(
                     onClick = {
                         showRestartConfirm = false
-                        onFallbackRestartLauncher()
+                        onFallbackForceStopLauncher()
                     },
                 ) {
                     Text("确认重启")
@@ -165,7 +162,11 @@ fun AppListScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = if (uiState.config.globalEnabled) "全局自定义已启用" else "已暂停（桌面暂时显示原生图标）",
+                            text = if (uiState.config.globalEnabled) {
+                                "已启用（覆盖生效中 ${uiState.config.icons.size} 个）"
+                            } else {
+                                "已暂停（仓库已保留 ${uiState.config.icons.size} 个图标）"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -173,7 +174,7 @@ fun AppListScreen(
                     Switch(
                         checked = uiState.config.globalEnabled,
                         onCheckedChange = onToggleGlobalEnabled,
-                        enabled = !uiState.isBusy,
+                        enabled = !uiState.isBusy && uiState.health.isRootGranted,
                     )
                     Box {
                         IconButton(onClick = { menuExpanded = true }) {
@@ -189,6 +190,20 @@ fun AppListScreen(
                             containerColor = MaterialTheme.colorScheme.background,
                         ) {
                             DropdownMenuItem(
+                                text = { Text("重新应用全部图标（切主题后恢复）") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onReapplyAll()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("刷新桌面生效") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRefreshNow()
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("设置、备份与排错") },
                                 onClick = {
                                     menuExpanded = false
@@ -196,7 +211,7 @@ fun AppListScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("重启桌面生效（兜底）") },
+                                text = { Text("强行重启桌面（兜底）") },
                                 onClick = {
                                     menuExpanded = false
                                     showRestartConfirm = true
@@ -206,50 +221,8 @@ fun AppListScreen(
                     }
                 }
 
-                // Circuit breaker alert banner
-                if (uiState.circuitBreaker.tripped) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
-                            .background(Color(0xFFFFF4E5), RoundedCornerShape(14.dp))
-                            .border(0.5.dp, Color(0xFFFFCC80), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "桌面保护熔断已触发",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF7A3E00),
-                            )
-                            Text(
-                                text = uiState.circuitBreaker.lastReason.ifBlank {
-                                    "30 秒内连续异常启动，已安全跳过 Hook。"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF7A3E00),
-                            )
-                        }
-                        Button(
-                            onClick = onResetCircuitBreaker,
-                            enabled = !uiState.isBusy,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF7A3E00),
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Text("重置熔断状态", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-
-                // Root status notice if not granted
-                if (!uiState.isLoading && !uiState.isRootGranted) {
+                // Root notice if not granted
+                if (!uiState.isLoading && !uiState.health.isRootGranted) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -259,7 +232,7 @@ fun AppListScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         Text(
-                            text = "尚未获取 KernelSU Root 权限：双开列表、图标写入与配置读取不可用，请在 KernelSU 中授权后重新打开。",
+                            text = "尚未获取 KernelSU Root 权限：无法写入主题覆写目录或刷新桌面，请在 KernelSU 中授权后重新打开。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -393,10 +366,10 @@ fun AppListScreen(
                 ) {
                     items(
                         items = filteredApps,
-                        key = { it.key },
+                        key = { it.packageName },
                     ) { app ->
-                        val entry = uiState.config.icons[app.key]
-                        val previewFile = uiState.previewFiles[app.key]
+                        val entry = uiState.config.icons[app.packageName]
+                        val previewFile = uiState.previewFiles[app.packageName]
                         AppListRow(
                             app = app,
                             customEntry = entry,
@@ -451,7 +424,6 @@ private fun AppListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (customEntry != null) {
-            // Original small -> Custom large comparison
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -484,9 +456,9 @@ private fun AppListRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (app.isDualApp) {
+                if (app.hasDualApp) {
                     Text(
-                        text = "双开",
+                        text = "含双开",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier

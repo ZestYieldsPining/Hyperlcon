@@ -9,7 +9,7 @@
 - [x] **阶段 0**：文档固化、Git 初始化与 Android 工程骨架
 - [x] **阶段 1**：数据层与 Root 同步底座（双通道应用列表、`config.json`、`libsu` 原子同步与 SELinux 修复、冷启动懒清理、兜底重启）
 - [x] **阶段 2**：极简白灰风 UI、Compose Canvas 手势裁剪器、设置/环境体检/SAF ZIP 备份还原/日志预览
-- [ ] **阶段 3**：LSPosed Hook 与原地无感刷新（前置条件：补全 `docs/hook_targets.md`）
+- [x] **阶段 3**：架构勘测与路线 A 落地（纯 KernelSU Root + 原生主题覆写目录 + `ACTION_THEME_CHANGED` 无感重载 + 本地私有仓库）
 - [ ] **阶段 4**：真机联调与 `docs/ACCEPTANCE.md` 五线全项验收（通过后打 V1 Tag）
 
 ---
@@ -73,3 +73,18 @@
 - **验证结果**：
   - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过：7 个测试类共 **27 项单元测试全部通过**（0 失败 / 0 错误 / 0 跳过），`app-debug.apk` 编译成功，自有源码零编译警告。
   - 已确认 `HookEntry.kt` 未修改，V2 多画幅 UI 未提前介入。
+
+### 阶段 3（2026-12-13）— 真机勘测与路线 A（零 Hook 原生主题覆写）落地
+- **真机勘测与探针验证**：
+  - 反编译真机 `MiuiHome.apk`（`RELEASE-8.01.02.7654-260904-09111122-R`，`versionCode=801027654`）并检查运行进程内存映射：确认 `android:hasCode="false"`、无 `classes*.dex`、无 `libart.so`，桌面为纯 Rust + Flutter AOT 进程。
+  - 通过 `com.example.refsnap` 完成三轮真机探针：验证 `/data/system/theme_magic/customized_icons/{packageName}.png`（`chmod 644` + `chcon u:object_r:theme_data_file:s0`）与 `am broadcast -a miui.intent.action.ACTION_THEME_CHANGED -p com.miui.home`（~200ms 内快速重载生效），实测替换后效果与圆角一致且清理还原成功。
+- **已完成改造**：
+  - 文档修订：更新 `docs/hook_targets.md`、`docs/SPEC.md`（V1.1 路线 A）与 `docs/ACCEPTANCE.md`。
+  - 依赖瘦身：移除 KSP、YukiHookAPI、Xposed API、DexKit、Xposed 清单元数据、`HookEntry.kt`、`assets/xposed_init` 与 `META-INF/yukihookapi_init`。
+  - 本地仓库与协议（`data/`）：新增 `IconVaultStore.kt`（`files/hypericon_vault/` 持久化全量自定义 PNG、v2 `config.json` 与诊断日志），更新 `HyperIconProtocol.kt`、`HyperIconConfig.kt`、`InstalledAppInfo.kt`、`AppListRepository.kt` 与 `OrphanCleanupManager.kt`。
+  - 主题覆写与备份（`root/` & `backup/`）：新增 `ThemeIconSync.kt`（原子同步、精确删图、无 `chown` 与无通配符删除），更新 `LauncherRefreshController.kt`（`ACTION_THEME_CHANGED` + 兜底 `am force-stop`）与 `IconBackupManager.kt`（基于私有仓库导出/导入并兼容旧命名）。
+  - UI 与测试（`ui/` & `test/`）：更新 `HyperIconViewModel.kt`、`AppListScreen.kt`、`IconCropScreen.kt`、`SettingsScreen.kt`、`MainActivity.kt`（新增切主题后一键「重新应用全部图标」、圆角曲率持久化、双开提示条与路线 A 体检卡）；更新 `ThemeIconSyncAndRefreshTest` 等单元测试。
+- **验证结果**：
+  - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过：7 个测试类共 **26 项单元测试全部通过**（0 失败 / 0 错误 / 0 跳过），`app-debug.apk` 构建成功，零编译警告。
+  - `apksigner verify --print-certs` 校验通过（`CN=HyperIcon Debug`，SHA-256 `814f8c8c68756be2bf389cf19af57cf266ecb06a5b059e4330be3c8d882ea21d`）。
+  - `adb install -r app\build\outputs\apk\debug\app-debug.apk` 已成功安装至真机 `9d4fc366`（`Success`）。

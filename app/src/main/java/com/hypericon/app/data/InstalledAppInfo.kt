@@ -2,15 +2,11 @@ package com.hypericon.app.data
 
 data class InstalledAppInfo(
     val packageName: String,
-    val userId: Int,
     val label: String,
     val isSystemApp: Boolean,
-    val isDualApp: Boolean,
+    val hasDualApp: Boolean,
     val isDynamicIconApp: Boolean,
-) {
-    val key: String
-        get() = HyperIconProtocol.iconKey(packageName, userId)
-}
+)
 
 object DynamicIconPackages {
     private val KNOWN_DYNAMIC_PACKAGES = setOf(
@@ -27,6 +23,6 @@ object DynamicIconPackages {
 
 data class DualChannelLoadResult(
     val apps: List<InstalledAppInfo>,
-    val dualChannelSucceeded: Boolean,
-    val dualPackageCount: Int,
+    val dualQuerySucceeded: Boolean,
+    val dualAppCount: Int,
 )

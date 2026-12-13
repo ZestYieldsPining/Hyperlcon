@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,17 +48,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hypericon.app.data.HyperIconProtocol
 
 @Composable
 fun SettingsScreen(
     uiState: HyperIconUiState,
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
-    onResetCircuitBreaker: () -> Unit,
+    onReapplyAll: () -> Unit,
     onExportZipClick: () -> Unit,
     onImportZipClick: () -> Unit,
-    onFallbackRestartLauncher: () -> Unit,
-    onToggleDebugLog: (Boolean) -> Unit,
+    onRefreshNow: () -> Unit,
+    onFallbackForceStopLauncher: () -> Unit,
+    onToggleVerboseLog: (Boolean) -> Unit,
     onRefreshLog: () -> Unit,
     onClearLog: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -75,10 +76,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showRestartConfirm = false },
             containerColor = MaterialTheme.colorScheme.background,
-            title = { Text("重启桌面刷新全部图标", fontWeight = FontWeight.SemiBold) },
+            title = { Text("强行重启桌面（兜底）", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "将仅清理 com.miui.home 图标缓存并执行 am force-stop com.miui.home，不会破坏桌面布局或数据库。",
+                    "将执行 am force-stop com.miui.home 使系统重新拉起桌面，不会重置桌面布局或数据库。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -87,7 +88,7 @@ fun SettingsScreen(
                 TextButton(
                     onClick = {
                         showRestartConfirm = false
-                        onFallbackRestartLauncher()
+                        onFallbackForceStopLauncher()
                     },
                 ) {
                     Text("确认重启")
@@ -137,56 +138,64 @@ fun SettingsScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Environment health card
             SectionCard(title = "环境体检") {
                 HealthRow(
                     label = "KernelSU Root 授权",
-                    value = if (uiState.isRootGranted) "已授权" else "未授权",
-                    valueColor = if (uiState.isRootGranted) Color(0xFF1E7E34) else Color(0xFFB3261E),
+                    value = if (uiState.health.isRootGranted) "已授权" else "未授权",
+                    valueColor = if (uiState.health.isRootGranted) Color(0xFF1E7E34) else Color(0xFFB3261E),
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 HealthRow(
-                    label = "LSPosed 模块状态",
-                    value = if (uiState.isModuleActive) "已激活" else "未激活",
-                    valueColor = if (uiState.isModuleActive) Color(0xFF1E7E34) else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                val dexSummary = uiState.dexKitSummary
-                HealthRow(
-                    label = "DexKit 缓存版本",
-                    value = if (dexSummary != null && dexSummary.miuiHomeVersionCode > 0L) {
-                        "${dexSummary.miuiHomeVersionName} (${dexSummary.miuiHomeVersionCode})"
+                    label = "系统桌面版本",
+                    value = if (uiState.health.miuiHomeVersionCode > 0L) {
+                        "${uiState.health.miuiHomeVersionCode}"
                     } else {
-                        "未缓存"
+                        "未检测到"
                     },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 HealthRow(
-                    label = "防崩溃熔断状态",
-                    value = if (uiState.circuitBreaker.tripped) "已触发熔断" else "正常",
-                    valueColor = if (uiState.circuitBreaker.tripped) Color(0xFFB3261E) else Color(0xFF1E7E34),
+                    label = "原生覆写目录",
+                    value = if (uiState.health.activeDirExists) {
+                        "就绪（生效中 ${uiState.health.activeOverrideCount} 个）"
+                    } else {
+                        "未初始化（首次换标自动建立）"
+                    },
+                    valueColor = if (uiState.health.activeDirExists) Color(0xFF1E7E34) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (uiState.circuitBreaker.tripped) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Button(
-                        onClick = onResetCircuitBreaker,
-                        enabled = !uiState.isBusy,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) {
-                        Text("重置熔断状态")
-                    }
+                if (uiState.health.activeDirContext.isNotBlank()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                    HealthRow(
+                        label = "SELinux 上下文",
+                        value = uiState.health.activeDirContext,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                HealthRow(
+                    label = "本地图标仓库",
+                    value = "已保存 ${uiState.config.icons.size} 个应用",
+                )
+            }
+
+            SectionCard(title = "切主题后一键恢复") {
+                Text(
+                    text = "切换小米主题可能清空 ${HyperIconProtocol.ACTIVE_ICONS_DIR}；HyperIcon 在私有仓库保留全部裁剪图，可一键重新同步生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = onReapplyAll,
+                    enabled = !uiState.isBusy && uiState.health.isRootGranted && uiState.config.icons.isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("重新应用全部图标 (${uiState.config.icons.size})")
                 }
             }
 
-            // Backup & Restore card
             SectionCard(title = "一键 ZIP 备份与还原") {
                 Text(
-                    text = "通过系统存储访问框架 (SAF) 打包导出或还原全部自定义 PNG 与 config.json，导入后自动修复属主与 SELinux 上下文。",
+                    text = "从私有仓库导出全部自定义 PNG 与 config.json 为 .zip；还原后自动校验文件安全性并在全局启用时同步至桌面。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -196,7 +205,7 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = onExportZipClick,
-                        enabled = !uiState.isBusy && uiState.isRootGranted,
+                        enabled = !uiState.isBusy,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -204,7 +213,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = onImportZipClick,
-                        enabled = !uiState.isBusy && uiState.isRootGranted,
+                        enabled = !uiState.isBusy && uiState.health.isRootGranted,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -213,25 +222,36 @@ fun SettingsScreen(
                 }
             }
 
-            // Fallback restart card
-            SectionCard(title = "兜底刷新") {
+            SectionCard(title = "桌面刷新与兜底") {
                 Text(
-                    text = "若极少数场景桌面未即时刷新，可清理桌面图标缓存并重启 com.miui.home。",
+                    text = "常规修改已自动发送 ACTION_THEME_CHANGED 刷新桌面；如未即时生效可手动补发广播或强行重启桌面。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(
-                    onClick = { showRestartConfirm = true },
-                    enabled = !uiState.isBusy && uiState.isRootGranted,
-                    shape = RoundedCornerShape(12.dp),
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("重启桌面刷新全部图标")
+                    OutlinedButton(
+                        onClick = onRefreshNow,
+                        enabled = !uiState.isBusy && uiState.health.isRootGranted,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("刷新桌面生效")
+                    }
+                    OutlinedButton(
+                        onClick = { showRestartConfirm = true },
+                        enabled = !uiState.isBusy && uiState.health.isRootGranted,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("强行重启桌面")
+                    }
                 }
             }
 
-            // Module log card
-            SectionCard(title = "独立模块日志") {
+            SectionCard(title = "诊断日志") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -239,20 +259,20 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "详细调试日志",
+                            text = "详细诊断日志",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "默认关闭；日常运行时保持零磁盘写入以保障极低功耗",
+                            text = "默认关闭；日常操作保持零日志写盘以保障极低功耗",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
-                        checked = uiState.config.debugLogEnabled,
-                        onCheckedChange = onToggleDebugLog,
-                        enabled = !uiState.isBusy && uiState.isRootGranted,
+                        checked = uiState.config.verboseDiagnosticLog,
+                        onCheckedChange = onToggleVerboseLog,
+                        enabled = !uiState.isBusy,
                     )
                 }
 
@@ -262,7 +282,7 @@ fun SettingsScreen(
                 ) {
                     OutlinedButton(
                         onClick = onRefreshLog,
-                        enabled = !uiState.isBusy && uiState.isRootGranted,
+                        enabled = !uiState.isBusy,
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
@@ -272,10 +292,10 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = {
                             val cm = context.getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(ClipData.newPlainText("HyperIcon Log", uiState.moduleLog))
-                            onShowMessage("已复制模块日志到剪贴板")
+                            cm?.setPrimaryClip(ClipData.newPlainText("HyperIcon Log", uiState.diagnosticLog))
+                            onShowMessage("已复制诊断日志到剪贴板")
                         },
-                        enabled = uiState.moduleLog.isNotEmpty(),
+                        enabled = uiState.diagnosticLog.isNotEmpty(),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
@@ -284,7 +304,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = onClearLog,
-                        enabled = !uiState.isBusy && uiState.isRootGranted && uiState.moduleLog.isNotEmpty(),
+                        enabled = !uiState.isBusy && uiState.diagnosticLog.isNotEmpty(),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
@@ -304,9 +324,9 @@ fun SettingsScreen(
                         .horizontalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        text = uiState.moduleLog.ifBlank { "暂无模块日志记录" },
+                        text = uiState.diagnosticLog.ifBlank { "暂无诊断日志记录" },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = if (uiState.moduleLog.isBlank()) {
+                        color = if (uiState.diagnosticLog.isBlank()) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.onBackground

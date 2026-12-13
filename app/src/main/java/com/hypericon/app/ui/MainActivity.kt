@@ -105,24 +105,26 @@ private fun HyperIconRoot(
                     )
                 },
                 onRestoreApp = viewModel::restoreDefaultIcon,
-                onResetCircuitBreaker = viewModel::resetCircuitBreaker,
+                onReapplyAll = viewModel::reapplyAllIcons,
+                onRefreshNow = viewModel::refreshLauncherNow,
                 onOpenSettings = { currentRoute = HyperIconRoute.Settings },
-                onFallbackRestartLauncher = viewModel::fallbackRestartLauncher,
+                onFallbackForceStopLauncher = viewModel::fallbackForceStopLauncher,
             )
         }
         is HyperIconRoute.Cropper -> {
             IconCropScreen(
                 app = route.app,
                 imageUri = route.imageUri,
-                existingEntry = uiState.config.icons[route.app.key],
+                existingEntry = uiState.config.icons[route.app.packageName],
+                defaultCurvature = uiState.config.defaultCurvature,
                 isSaving = uiState.isBusy,
                 onBack = { currentRoute = HyperIconRoute.AppList },
-                onSave = { pngBytes, bgHex, hideDualBadge ->
+                onSave = { pngBytes, bgHex, curvature ->
                     viewModel.saveCustomIcon(
                         app = route.app,
                         pngBytes = pngBytes,
                         backgroundColorHex = bgHex,
-                        hideDualBadge = hideDualBadge,
+                        curvature = curvature,
                         onSaved = { currentRoute = HyperIconRoute.AppList },
                     )
                 },
@@ -133,7 +135,7 @@ private fun HyperIconRoot(
                 uiState = uiState,
                 snackbarHostState = snackbarHostState,
                 onBack = { currentRoute = HyperIconRoute.AppList },
-                onResetCircuitBreaker = viewModel::resetCircuitBreaker,
+                onReapplyAll = viewModel::reapplyAllIcons,
                 onExportZipClick = {
                     val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                     exportZipLauncher.launch("HyperIcon_Backup_$timestamp.zip")
@@ -141,10 +143,11 @@ private fun HyperIconRoot(
                 onImportZipClick = {
                     importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
                 },
-                onFallbackRestartLauncher = viewModel::fallbackRestartLauncher,
-                onToggleDebugLog = viewModel::toggleDebugLog,
-                onRefreshLog = viewModel::refreshModuleLog,
-                onClearLog = viewModel::clearModuleLog,
+                onRefreshNow = viewModel::refreshLauncherNow,
+                onFallbackForceStopLauncher = viewModel::fallbackForceStopLauncher,
+                onToggleVerboseLog = viewModel::toggleVerboseLog,
+                onRefreshLog = viewModel::refreshDiagnosticLog,
+                onClearLog = viewModel::clearDiagnosticLog,
                 onShowMessage = viewModel::showMessage,
             )
         }

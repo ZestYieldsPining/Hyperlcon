@@ -1,8 +1,8 @@
 package com.hypericon.app.data
 
-import com.hypericon.app.root.MiuiHomeStorageSync
 import com.hypericon.app.root.RootShellClient
 import com.hypericon.app.root.ShellCommandResult
+import com.hypericon.app.root.ThemeIconSync
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class AppListMergeAndOrphanCleanupTest {
 
@@ -31,139 +32,109 @@ class AppListMergeAndOrphanCleanupTest {
     }
 
     @Test
-    fun `mergeDualApps creates user 999 entries reusing main app metadata`() {
+    fun `annotateDualApps sets hasDualApp flag on matching main packages`() {
         val mainApps = listOf(
-            InstalledAppInfo(
-                packageName = "com.tencent.mm",
-                userId = 0,
-                label = "WeChat",
-                isSystemApp = false,
-                isDualApp = false,
-                isDynamicIconApp = false,
-            ),
-            InstalledAppInfo(
-                packageName = "com.android.calendar",
-                userId = 0,
-                label = "Calendar",
-                isSystemApp = true,
-                isDualApp = false,
-                isDynamicIconApp = true,
-            ),
+            InstalledAppInfo("com.tencent.mm", "WeChat", false, hasDualApp = false, isDynamicIconApp = false),
+            InstalledAppInfo("com.android.calendar", "Calendar", true, hasDualApp = false, isDynamicIconApp = true),
         )
-
-        val merged = AppListRepository.mergeDualApps(
+        val annotated = AppListRepository.annotateDualApps(
             mainApps = mainApps,
             dualPackages = setOf("com.tencent.mm", "com.non_launcher.helper"),
         )
-
-        assertEquals(3, merged.size)
-        val dual = merged.first { it.isDualApp }
-        assertEquals("com.tencent.mm", dual.packageName)
-        assertEquals(999, dual.userId)
-        assertEquals("WeChat", dual.label)
-        assertFalse(dual.isSystemApp)
+        assertEquals(2, annotated.size)
+        assertTrue(annotated[0].hasDualApp)
+        assertFalse(annotated[1].hasDualApp)
     }
 
     @Test
-    fun `computePlan detects uninstalled main and dual apps`() {
-        val loadResult = DualChannelLoadResult(
-            apps = listOf(
-                InstalledAppInfo("com.tencent.mm", 0, "WeChat", false, false, false),
-            ),
-            dualChannelSucceeded = true,
-            dualPackageCount = 0,
+    fun `computePlan detects uninstalled packages and aborts when app list empty`() {
+        val vaultDir = tempFolder.newFolder("vault_plan")
+        val keptFile = File(vaultDir, "com.tencent.mm_1x1.png").apply { writeBytes(byteArrayOf(1)) }
+        val orphanFile = File(vaultDir, "com.uninstalled.app_1x1.png").apply { writeBytes(byteArrayOf(1)) }
+
+        val apps = listOf(
+            InstalledAppInfo("com.tencent.mm", "WeChat", false, hasDualApp = false, isDynamicIconApp = false),
         )
         val config = HyperIconConfig(
             icons = mapOf(
-                "com.tencent.mm_0" to CustomIconEntry("com.tencent.mm", 0),
-                "com.uninstalled.app_0" to CustomIconEntry("com.uninstalled.app", 0),
-                "com.tencent.mm_999" to CustomIconEntry("com.tencent.mm", 999),
+                "com.tencent.mm" to CustomIconEntry("com.tencent.mm"),
+                "com.uninstalled.app" to CustomIconEntry("com.uninstalled.app"),
             ),
         )
-        val files = listOf(
-            "com.tencent.mm_0_1x1.png",
-            "com.uninstalled.app_0_1x1.png",
-            "com.tencent.mm_999_1x1.png",
-        )
 
-        val plan = OrphanCleanupManager.computePlan(loadResult, config, files)
+        val plan = OrphanCleanupManager.computePlan(apps, config, listOf(keptFile, orphanFile))
         assertNull(plan.skippedReason)
-        assertEquals(setOf("com.uninstalled.app_0", "com.tencent.mm_999"), plan.orphanConfigKeys)
-        assertEquals(listOf("com.uninstalled.app_0_1x1.png", "com.tencent.mm_999_1x1.png"), plan.orphanFileNames)
-    }
+        assertEquals(setOf("com.uninstalled.app"), plan.orphanPackages)
+        assertEquals(listOf(orphanFile), plan.orphanVaultFiles)
 
-    @Test
-    fun `computePlan aborts when main list empty and preserves dual entries when dual channel failed`() {
-        val emptyMain = DualChannelLoadResult(emptyList(), dualChannelSucceeded = true, dualPackageCount = 0)
-        val config = HyperIconConfig(
-            icons = mapOf(
-                "com.tencent.mm_0" to CustomIconEntry("com.tencent.mm", 0),
-                "com.tencent.mm_999" to CustomIconEntry("com.tencent.mm", 999),
-            ),
-        )
-        val aborted = OrphanCleanupManager.computePlan(emptyMain, config, listOf("com.tencent.mm_0_1x1.png"))
-        assertEquals("main_app_list_empty", aborted.skippedReason)
+        val aborted = OrphanCleanupManager.computePlan(emptyList(), config, listOf(keptFile, orphanFile))
+        assertEquals("app_list_empty", aborted.skippedReason)
         assertFalse(aborted.hasOrphans)
-
-        val dualFailed = DualChannelLoadResult(
-            apps = listOf(InstalledAppInfo("com.tencent.mm", 0, "WeChat", false, false, false)),
-            dualChannelSucceeded = false,
-            dualPackageCount = 0,
-        )
-        val preserved = OrphanCleanupManager.computePlan(
-            dualFailed,
-            config,
-            listOf("com.tencent.mm_0_1x1.png", "com.tencent.mm_999_1x1.png"),
-        )
-        assertFalse(preserved.hasOrphans)
     }
 
     @Test
-    fun `cleanupIfNeeded performs zero writes when no orphans exist`() = runBlocking {
-        val executedWrites = mutableListOf<List<String>>()
+    fun `cleanupIfNeeded performs zero Root writes when no orphans exist`() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_clean")
+        val store = IconVaultStore(vaultDir)
+        store.writeConfig(
+            HyperIconConfig(icons = mapOf("com.tencent.mm" to CustomIconEntry("com.tencent.mm"))),
+        )
+        store.saveVaultIcon("com.tencent.mm", HyperIconProtocol.IconSpan.SPAN_1X1, byteArrayOf(1, 2, 3))
+
+        val shellCalls = mutableListOf<List<String>>()
         val shell = object : RootShellClient {
             override suspend fun isRootGranted(): Boolean = true
             override suspend fun exec(vararg commands: String): ShellCommandResult {
-                val cmdList = commands.toList()
-                return when {
-                    cmdList.singleOrNull()?.contains("cat ") == true ->
-                        ShellCommandResult(
-                            true,
-                            0,
-                            listOf(
-                                HyperIconJson.encodeConfig(
-                                    HyperIconConfig(
-                                        icons = mapOf("com.tencent.mm_0" to CustomIconEntry("com.tencent.mm", 0)),
-                                    ),
-                                ),
-                            ),
-                            emptyList(),
-                        )
-                    cmdList.singleOrNull()?.contains("ls -1") == true ->
-                        ShellCommandResult(true, 0, listOf("com.tencent.mm_0_1x1.png"), emptyList())
-                    else -> {
-                        executedWrites.add(cmdList)
-                        ShellCommandResult(true, 0, emptyList(), emptyList())
-                    }
-                }
+                shellCalls.add(commands.toList())
+                return ShellCommandResult(true, 0, emptyList(), emptyList())
             }
         }
-        val sync = MiuiHomeStorageSync(
-            stagingDir = tempFolder.newFolder("staging"),
-            previewCacheDir = tempFolder.newFolder("previews"),
-            appUid = 10300,
-            miuiHomeUidProvider = { 10123 },
-            shell = shell,
-        )
-        val loadResult = DualChannelLoadResult(
-            apps = listOf(InstalledAppInfo("com.tencent.mm", 0, "WeChat", false, false, false)),
-            dualChannelSucceeded = true,
-            dualPackageCount = 0,
+        val sync = ThemeIconSync(shell)
+        val apps = listOf(
+            InstalledAppInfo("com.tencent.mm", "WeChat", false, hasDualApp = false, isDynamicIconApp = false),
         )
 
-        val report = OrphanCleanupManager.cleanupIfNeeded(loadResult, sync).getOrThrow()
+        val report = OrphanCleanupManager.cleanupIfNeeded(apps, store, sync).getOrThrow()
         assertEquals(0, report.removedConfigEntries)
-        assertEquals(0, report.removedFiles)
-        assertTrue(executedWrites.isEmpty())
+        assertEquals(0, report.removedVaultFiles)
+        assertEquals(0, report.removedActiveIcons)
+        assertTrue(shellCalls.isEmpty())
+    }
+
+    @Test
+    fun `cleanupIfNeeded removes uninstalled entries from Vault and active theme dir`() = runBlocking {
+        val vaultDir = tempFolder.newFolder("vault_dirty")
+        val store = IconVaultStore(vaultDir)
+        store.writeConfig(
+            HyperIconConfig(
+                icons = mapOf(
+                    "com.tencent.mm" to CustomIconEntry("com.tencent.mm"),
+                    "com.deleted.app" to CustomIconEntry("com.deleted.app"),
+                ),
+            ),
+        )
+        store.saveVaultIcon("com.tencent.mm", HyperIconProtocol.IconSpan.SPAN_1X1, byteArrayOf(1))
+        store.saveVaultIcon("com.deleted.app", HyperIconProtocol.IconSpan.SPAN_1X1, byteArrayOf(1))
+
+        val shellCalls = mutableListOf<String>()
+        val shell = object : RootShellClient {
+            override suspend fun isRootGranted(): Boolean = true
+            override suspend fun exec(vararg commands: String): ShellCommandResult {
+                shellCalls.addAll(commands)
+                return ShellCommandResult(true, 0, emptyList(), emptyList())
+            }
+        }
+        val sync = ThemeIconSync(shell)
+        val apps = listOf(
+            InstalledAppInfo("com.tencent.mm", "WeChat", false, hasDualApp = false, isDynamicIconApp = false),
+        )
+
+        val report = OrphanCleanupManager.cleanupIfNeeded(apps, store, sync).getOrThrow()
+        assertEquals(1, report.removedConfigEntries)
+        assertEquals(1, report.removedVaultFiles)
+        assertEquals(1, report.removedActiveIcons)
+        assertFalse(File(vaultDir, "com.deleted.app_1x1.png").exists())
+        assertTrue(File(vaultDir, "com.tencent.mm_1x1.png").exists())
+        assertTrue(shellCalls.single().contains("/data/system/theme_magic/customized_icons/com.deleted.app.png"))
     }
 }
