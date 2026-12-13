@@ -13,7 +13,7 @@ android {
         minSdk = 34
         targetSdk = 35
         versionCode = 1
-        versionName = "0.2.0-routeA"
+        versionName = "1.0.0"
     }
 
     signingConfigs {

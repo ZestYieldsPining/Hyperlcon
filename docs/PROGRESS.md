@@ -10,7 +10,7 @@
 - [x] **阶段 1**：数据层与 Root 同步底座（双通道应用列表、`config.json`、`libsu` 原子同步与 SELinux 修复、冷启动懒清理、兜底重启）
 - [x] **阶段 2**：极简白灰风 UI、Compose Canvas 手势裁剪器、设置/环境体检/SAF ZIP 备份还原/日志预览
 - [x] **阶段 3**：架构勘测与路线 A 落地（纯 KernelSU Root + 原生主题覆写目录 + `ACTION_THEME_CHANGED` 无感重载 + 本地私有仓库）
-- [ ] **阶段 4**：真机联调与 `docs/ACCEPTANCE.md` 五线全项验收（通过后打 V1 Tag）
+- [x] **阶段 4**：真机联调与 `docs/ACCEPTANCE.md` 五线全项验收（通过并打 `v1.0.0` Tag）
 
 ---
 
@@ -88,3 +88,14 @@
   - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过：7 个测试类共 **26 项单元测试全部通过**（0 失败 / 0 错误 / 0 跳过），`app-debug.apk` 构建成功，零编译警告。
   - `apksigner verify --print-certs` 校验通过（`CN=HyperIcon Debug`，SHA-256 `814f8c8c68756be2bf389cf19af57cf266ecb06a5b059e4330be3c8d882ea21d`）。
   - `adb install -r app\build\outputs\apk\debug\app-debug.apk` 已成功安装至真机 `9d4fc366`（`Success`）。
+
+### 阶段 4（2026-12-13）— 五线真机验收与 v1.0.0 封板
+- **已完成**：
+  - 版本号升至 `1.0.0`（`versionCode = 1`，保留固定调试签名）。
+  - 完成 `2605EPN8EC`（`OS4.0.0.20.XAFCNXM` / Android 17 / `com.miui.home` `801027654` / KernelSU `3.3.0`）真机实测与 ADB 指标采集：
+    - 验证生效文件 `/data/system/theme_magic/customized_icons/com.example.refsnap.png`（274,150 字节、`644`、`u:object_r:theme_data_file:s0`）与私有仓库字节级一致。
+    - 验证 `NOT_IN_BATTERY_WHITELIST`、无后台 `Service`/`Job`/`Alarm`、`u0a312` 后台唤醒为 `0`、默认无 `diagnostic.log` 写入。
+  - 签收 `docs/ACCEPTANCE.md` V1 五线全项验收清单。
+- **验证结果**：
+  - 最终发布构建 `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过（7 个测试类共 26 项单元测试全部通过，零警告）。
+  - `apksigner verify --print-certs` 通过，已 `adb install -r` 安装至真机并打附注 Git Tag `v1.0.0`。
