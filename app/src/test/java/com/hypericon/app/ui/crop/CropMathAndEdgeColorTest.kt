@@ -2,6 +2,7 @@ package com.hypericon.app.ui.crop
 
 import com.hypericon.app.data.HyperIconProtocol
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -151,5 +152,123 @@ class CropMathAndEdgeColorTest {
         }
         val noisyAnalysis = EdgeColorExtractor.analyzeBorderColor(noisyPixels, w, h)
         assertTrue("Expected low uniformity, got ${noisyAnalysis.uniformity}", noisyAnalysis.uniformity < 0.5f)
+    }
+
+    @Test
+    fun `shouldUseHorizontalEdgeExtension accepts vertical gradient squircle icon and rejects striped photo`() {
+        val side = 120
+        val squirclePixels = IntArray(side * side) { idx ->
+            val x = idx % side
+            val y = idx / side
+            val inCornerCut = (x + y < 14) || ((side - 1 - x) + y < 14) ||
+                (x + (side - 1 - y) < 14) || ((side - 1 - x) + (side - 1 - y) < 14)
+            when {
+                inCornerCut -> 0x00000000
+                x in 40..80 && y in 40..80 -> 0xFFFFFFFF.toInt() // white center glyph
+                else -> {
+                    val t = y.toFloat() / (side - 1)
+                    val g = (220 - 80 * t).toInt()
+                    (0xFF shl 24) or (30 shl 16) or (g shl 8) or 40
+                }
+            }
+        }
+        assertTrue(AdaptiveLargeIconGenerator.shouldUseHorizontalEdgeExtension(squirclePixels, side, side))
+
+        val stripedPhoto = IntArray(side * side) { idx ->
+            val x = idx % side
+            val y = idx / side
+            if (x < side / 2) {
+                (0xFF shl 24) or (((y * 7) and 0xFF) shl 16) or 40
+            } else {
+                (0xFF shl 24) or (20 shl 16) or (((x * 9) and 0xFF) shl 8) or 220
+            }
+        }
+        assertFalse(AdaptiveLargeIconGenerator.shouldUseHorizontalEdgeExtension(stripedPhoto, side, side))
+    }
+
+    @Test
+    fun `composeSeamlessHorizontalPixels extends vertical gradient full-bleed with opaque corners and intact center glyph`() {
+        val srcSide = 320
+        val outW = 880
+        val outH = 320
+        val topGreen = 0xFF5CE040.toInt()
+        val botGreen = 0xFF1AAD19.toInt()
+        val src = IntArray(srcSide * srcSide) { idx ->
+            val x = idx % srcSide
+            val y = idx / srcSide
+            val inCornerCut = (x + y < 32) || ((srcSide - 1 - x) + y < 32) ||
+                (x + (srcSide - 1 - y) < 32) || ((srcSide - 1 - x) + (srcSide - 1 - y) < 32)
+            when {
+                inCornerCut -> 0x00000000
+                x in 130..190 && y in 130..190 -> 0xFFFFFFFF.toInt()
+                else -> if (y < srcSide / 2) topGreen else botGreen
+            }
+        }
+
+        val out = AdaptiveLargeIconGenerator.composeSeamlessHorizontalPixels(src, srcSide, srcSide, outW, outH)
+        assertEquals(outW * outH, out.size)
+
+        // All pixels including corners must be 100% opaque
+        assertTrue(out.all { ((it ushr 24) and 0xFF) == 255 })
+        // Top row left & right wings continue topGreen
+        assertEquals(topGreen, out[10 * outW + 0])
+        assertEquals(topGreen, out[10 * outW + (outW - 1)])
+        // Bottom row left & right wings continue botGreen
+        assertEquals(botGreen, out[(outH - 10) * outW + 0])
+        assertEquals(botGreen, out[(outH - 10) * outW + (outW - 1)])
+        // Center glyph preserved un-stretched
+        assertEquals(0xFFFFFFFF.toInt(), out[160 * outW + 440])
+    }
+
+    @Test
+    fun `composeSeamlessVerticalPixels extends top and bottom columns cleanly for 1x2`() {
+        val srcSide = 372
+        val outW = 372
+        val outH = 880
+        val topBlue = 0xFF1677FF.toInt()
+        val botBlue = 0xFF0A47A9.toInt()
+        val src = IntArray(srcSide * srcSide) { idx ->
+            val x = idx % srcSide
+            val y = idx / srcSide
+            val inCornerCut = (x + y < 32) || ((srcSide - 1 - x) + y < 32) ||
+                (x + (srcSide - 1 - y) < 32) || ((srcSide - 1 - x) + (srcSide - 1 - y) < 32)
+            when {
+                inCornerCut -> 0x00000000
+                x in 140..230 && y in 140..230 -> 0xFFFFFFFF.toInt()
+                else -> if (y < srcSide / 2) topBlue else botBlue
+            }
+        }
+
+        val out = AdaptiveLargeIconGenerator.composeSeamlessVerticalPixels(src, srcSide, srcSide, outW, outH)
+        assertEquals(outW * outH, out.size)
+        assertTrue(out.all { ((it ushr 24) and 0xFF) == 255 })
+        assertEquals(topBlue, out[0 * outW + 186])
+        assertEquals(botBlue, out[(outH - 1) * outW + 186])
+        assertEquals(0xFFFFFFFF.toInt(), out[(outH / 2) * outW + 186])
+    }
+
+    @Test
+    fun `fillTransparentCornersPixels fills corner notches seamlessly while preserving center`() {
+        val side = 120
+        val bgBlue = 0xFF1296DB.toInt()
+        val centerWhite = 0xFFFFFFFF.toInt()
+        val pixels = IntArray(side * side) { idx ->
+            val x = idx % side
+            val y = idx / side
+            val inCorner = (x + y < 20) || ((side - 1 - x) + y < 20) ||
+                (x + (side - 1 - y) < 20) || ((side - 1 - x) + (side - 1 - y) < 20)
+            when {
+                inCorner -> 0x00000000
+                x in 40..80 && y in 40..80 -> centerWhite
+                else -> bgBlue
+            }
+        }
+
+        val filled = AdaptiveLargeIconGenerator.fillTransparentCornersPixels(pixels, side, side)
+        assertTrue(filled.all { ((it ushr 24) and 0xFF) == 255 })
+        assertEquals(bgBlue, filled[0])
+        assertEquals(bgBlue, filled[side - 1])
+        assertEquals(bgBlue, filled[(side - 1) * side])
+        assertEquals(centerWhite, filled[(side / 2) * side + (side / 2)])
     }
 }

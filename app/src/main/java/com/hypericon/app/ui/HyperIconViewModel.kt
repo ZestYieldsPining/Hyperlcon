@@ -147,6 +147,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     val active1x1Files = vaultStore.resolveActive1x1ThemeFiles(updated)
                     themeIconSync.applyAllFromVault(active1x1Files).getOrThrow()
 
+                    regenerateAutoAdaptedLargeIconsIfNeeded(updated)
                     val activeLargeFiles = vaultStore.resolveActiveLargeIconFiles(updated)
                     if (activeLargeFiles.isNotEmpty()) {
                         largeIconSync.applyBatchFromVault(apkPath, mode, activeLargeFiles).getOrThrow()
@@ -205,6 +206,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                 val active1x1Files = vaultStore.resolveActive1x1ThemeFiles(updated)
                 val applied1x1 = themeIconSync.applyAllFromVault(active1x1Files).getOrThrow()
 
+                regenerateAutoAdaptedLargeIconsIfNeeded(updated)
                 val activeLargeFiles = vaultStore.resolveActiveLargeIconFiles(updated)
                 val appliedLarge = if (activeLargeFiles.isNotEmpty()) {
                     largeIconSync.applyBatchFromVault(apkPath, mode, activeLargeFiles).getOrThrow()
@@ -477,36 +479,12 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     } else {
                         null
                     }
-                    val targetFile = existingCustomFile ?: run {
-                        val custom1x1File = if (HyperIconProtocol.IconSpan.SPAN_1X1.code in customImageSpans) {
-                            vaultStore.getVaultIconFile(app.packageName, HyperIconProtocol.IconSpan.SPAN_1X1)
-                        } else {
-                            null
-                        }
-                        val curvature = currentEntry?.cornerCurvature ?: currentConfig.defaultCurvature
-                        val generatedBytes = withContext(Dispatchers.Default) {
-                            AdaptiveLargeIconGenerator.generateFromAppOrCustom1x1(
-                                context = getApplication(),
-                                packageName = app.packageName,
-                                custom1x1File = custom1x1File,
-                                span = targetSpan,
-                                applySquircleMask = !LargeIconSync.ENABLE_SYSTEM_ICON_MASK,
-                                curvature = curvature,
-                            )
-                        }
-                        val validation = PngValidator.validateWithAndroidDecoder(
-                            generatedBytes,
-                            expectedSpan = targetSpan,
-                        )
-                        if (validation is PngValidationResult.Invalid) {
-                            error("自适应大图标生成失败：${validation.reason}")
-                        }
-                        vaultStore.saveVaultIcon(
-                            packageName = app.packageName,
-                            span = targetSpan,
-                            pngBytes = generatedBytes,
-                        )
-                    }
+                    val targetFile = existingCustomFile ?: generateAndSaveAutoLargeIcon(
+                        packageName = app.packageName,
+                        targetSpan = targetSpan,
+                        customImageSpans = customImageSpans,
+                        curvature = currentEntry?.cornerCurvature ?: currentConfig.defaultCurvature,
+                    )
 
                     val availableSpans = vaultStore.listAvailableSpans(app.packageName)
                     val baseEntry = currentEntry ?: CustomIconEntry(
@@ -811,6 +789,57 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun currentLauncherMode(): String =
         HyperIconProtocol.sanitizeLauncherMode(_uiState.value.health.launcherMode)
+
+    private suspend fun regenerateAutoAdaptedLargeIconsIfNeeded(config: HyperIconConfig) {
+        for (entry in config.icons.values) {
+            val activeSpan = HyperIconProtocol.IconSpan.fromCodeOrDefault(entry.activeSpan)
+            if (activeSpan == HyperIconProtocol.IconSpan.SPAN_1X1) continue
+            if (activeSpan.code in entry.customImageSpans) continue
+            runCatching {
+                generateAndSaveAutoLargeIcon(
+                    packageName = entry.packageName,
+                    targetSpan = activeSpan,
+                    customImageSpans = entry.customImageSpans,
+                    curvature = entry.cornerCurvature,
+                )
+            }
+        }
+    }
+
+    private suspend fun generateAndSaveAutoLargeIcon(
+        packageName: String,
+        targetSpan: HyperIconProtocol.IconSpan,
+        customImageSpans: Collection<String>,
+        curvature: Float,
+    ): File {
+        val custom1x1File = if (HyperIconProtocol.IconSpan.SPAN_1X1.code in customImageSpans) {
+            vaultStore.getVaultIconFile(packageName, HyperIconProtocol.IconSpan.SPAN_1X1)
+        } else {
+            null
+        }
+        val generatedBytes = withContext(Dispatchers.Default) {
+            AdaptiveLargeIconGenerator.generateFromAppOrCustom1x1(
+                context = getApplication(),
+                packageName = packageName,
+                custom1x1File = custom1x1File,
+                span = targetSpan,
+                applySquircleMask = !LargeIconSync.ENABLE_SYSTEM_ICON_MASK,
+                curvature = curvature,
+            )
+        }
+        val validation = PngValidator.validateWithAndroidDecoder(
+            generatedBytes,
+            expectedSpan = targetSpan,
+        )
+        if (validation is PngValidationResult.Invalid) {
+            error("自适应大图标生成失败：${validation.reason}")
+        }
+        return vaultStore.saveVaultIcon(
+            packageName = packageName,
+            span = targetSpan,
+            pngBytes = generatedBytes,
+        )
+    }
 
     private fun ensureRootForMutation(): Boolean {
         if (_uiState.value.health.isRootGranted) return true
