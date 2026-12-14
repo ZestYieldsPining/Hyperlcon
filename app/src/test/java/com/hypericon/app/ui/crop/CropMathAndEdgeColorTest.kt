@@ -87,31 +87,31 @@ class CropMathAndEdgeColorTest {
             }
         }
 
-        // Verify 2x2 uses compact 0.58 corner unit while 2x1/1x2 use short side (512)
-        assertEquals(512f, SquirclePath.cornerUnitSideForSpan(1024f, 512f, HyperIconProtocol.IconSpan.SPAN_2X1), 0.01f)
-        assertEquals(512f, SquirclePath.cornerUnitSideForSpan(512f, 1024f, HyperIconProtocol.IconSpan.SPAN_1X2), 0.01f)
-        assertEquals(1024f * 0.58f, SquirclePath.cornerUnitSideForSpan(1024f, 1024f, HyperIconProtocol.IconSpan.SPAN_2X2), 0.01f)
+        // Verify 2x2 uses compact 0.58 corner unit while 2x1/1x2 use short side (320 / 372)
+        assertEquals(320f, SquirclePath.cornerUnitSideForSpan(880f, 320f, HyperIconProtocol.IconSpan.SPAN_2X1), 0.01f)
+        assertEquals(372f, SquirclePath.cornerUnitSideForSpan(372f, 880f, HyperIconProtocol.IconSpan.SPAN_1X2), 0.01f)
+        assertEquals(880f * 0.58f, SquirclePath.cornerUnitSideForSpan(880f, 880f, HyperIconProtocol.IconSpan.SPAN_2X2), 0.01f)
     }
 
     @Test
     fun `computePresetTransform computes rectangular FILL and SAFE_85 scales accurately for 2x1 canvas`() {
-        // 1000x1000 square image into 1024x512 (2x1) canvas:
-        // baseScale = 512/1000 = 0.512, coverScale = 1024/1000 = 1.024 -> FILL scale = 2.0
+        // 1000x1000 square image into 880x320 (2x1) canvas:
+        // baseScale = 320/1000 = 0.32, coverScale = 880/1000 = 0.88 -> FILL scale = 2.75
         val fillSquareToWide = IconCropRenderer.computePresetTransform(
             sourceWidth = 1000,
             sourceHeight = 1000,
-            canvasWidth = 1024f,
-            canvasHeight = 512f,
+            canvasWidth = 880f,
+            canvasHeight = 320f,
             preset = CropPreset.FILL,
         )
-        assertEquals(2.0f, fillSquareToWide.scale, 0.0001f)
+        assertEquals(2.75f, fillSquareToWide.scale, 0.0001f)
 
-        // 1024x512 image into 1024x512 canvas -> FILL scale = 1.0
+        // 880x320 image into 880x320 canvas -> FILL scale = 1.0
         val fillExact = IconCropRenderer.computePresetTransform(
-            sourceWidth = 1024,
-            sourceHeight = 512,
-            canvasWidth = 1024f,
-            canvasHeight = 512f,
+            sourceWidth = 880,
+            sourceHeight = 320,
+            canvasWidth = 880f,
+            canvasHeight = 320f,
             preset = CropPreset.FILL,
         )
         assertEquals(1.0f, fillExact.scale, 0.0001f)
@@ -119,10 +119,37 @@ class CropMathAndEdgeColorTest {
         val safe = IconCropRenderer.computePresetTransform(
             sourceWidth = 1000,
             sourceHeight = 1000,
-            canvasWidth = 1024f,
-            canvasHeight = 512f,
+            canvasWidth = 880f,
+            canvasHeight = 320f,
             preset = CropPreset.SAFE_85,
         )
         assertEquals(0.85f, safe.scale, 0.0001f)
+    }
+
+    @Test
+    fun `analyzeBorderColor distinguishes uniform solid border from complex multi-color border`() {
+        val w = 100
+        val h = 100
+        val solidColor = 0xFF007AFF.toInt()
+        val solidPixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if (x in 25..75 && y in 25..75) 0xFFFFFFFF.toInt() else solidColor
+        }
+        val solidAnalysis = EdgeColorExtractor.analyzeBorderColor(solidPixels, w, h)
+        assertEquals("#007AFF", EdgeColorExtractor.argbToHex(solidAnalysis.dominantArgb))
+        assertTrue("Expected high uniformity, got ${solidAnalysis.uniformity}", solidAnalysis.uniformity >= 0.99f)
+
+        val noisyPixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            when {
+                (x + y) % 3 == 0 -> 0xFFFF3B30.toInt()
+                (x + y) % 3 == 1 -> 0xFF34C759.toInt()
+                else -> 0xFF5856D6.toInt()
+            }
+        }
+        val noisyAnalysis = EdgeColorExtractor.analyzeBorderColor(noisyPixels, w, h)
+        assertTrue("Expected low uniformity, got ${noisyAnalysis.uniformity}", noisyAnalysis.uniformity < 0.5f)
     }
 }

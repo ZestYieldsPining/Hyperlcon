@@ -40,9 +40,9 @@ object HyperIconProtocol {
         val exportHeight: Int,
     ) {
         SPAN_1X1("1x1", 1, 1, 512, 512),
-        SPAN_2X1("2x1", 2, 1, 1024, 512),
-        SPAN_1X2("1x2", 1, 2, 512, 1024),
-        SPAN_2X2("2x2", 2, 2, 1024, 1024);
+        SPAN_2X1("2x1", 2, 1, 880, 320),
+        SPAN_1X2("1x2", 1, 2, 372, 880),
+        SPAN_2X2("2x2", 2, 2, 880, 880);
 
         companion object {
             fun fromCodeOrNull(code: String): IconSpan? = entries.firstOrNull { it.code == code }

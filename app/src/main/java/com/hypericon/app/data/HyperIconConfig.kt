@@ -12,7 +12,7 @@ data class HyperIconConfig(
     val icons: Map<String, CustomIconEntry> = emptyMap(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 3
+        const val CURRENT_SCHEMA_VERSION = 4
     }
 }
 
@@ -24,6 +24,7 @@ data class CustomIconEntry(
     val activeSpan: String = HyperIconProtocol.IconSpan.SPAN_1X1.code,
     val updatedAt: Long = 0L,
     val availableSpans: List<String> = emptyList(),
+    val customImageSpans: List<String> = emptyList(),
 )
 
 data class EnvironmentHealth(
@@ -58,23 +59,25 @@ object HyperIconJson {
     }
 
     /**
-     * Normalizes v1 (`{pkg}_{userId}`) and v2 configs into schema v3 with validated icons
-     * and sorted `availableSpans` lists.
+     * Normalizes v1 (`{pkg}_{userId}`), v2, and v3 configs into schema v4 with validated icons,
+     * sorted `availableSpans` lists, and migrated `customImageSpans` lists.
      */
     fun normalizeConfig(config: HyperIconConfig): HyperIconConfig {
-        val isAlreadyNormalizedV3 =
+        val isAlreadyNormalizedV4 =
             config.schemaVersion >= HyperIconConfig.CURRENT_SCHEMA_VERSION &&
                 config.icons.all { (k, v) ->
                     k == v.packageName &&
                         HyperIconProtocol.isValidPackageName(k) &&
                         v.availableSpans.isNotEmpty() &&
-                        v.availableSpans.all { HyperIconProtocol.IconSpan.fromCodeOrNull(it) != null }
+                        v.availableSpans.all { HyperIconProtocol.IconSpan.fromCodeOrNull(it) != null } &&
+                        v.customImageSpans.all { HyperIconProtocol.IconSpan.fromCodeOrNull(it) != null }
                 }
-        if (isAlreadyNormalizedV3) {
+        if (isAlreadyNormalizedV4) {
             return config
         }
 
         val normalizedIcons = LinkedHashMap<String, CustomIconEntry>(config.icons.size)
+        val migrateFromLegacySchema = config.schemaVersion < HyperIconConfig.CURRENT_SCHEMA_VERSION
         for ((_, entry) in config.icons) {
             if (!HyperIconProtocol.isValidPackageName(entry.packageName)) continue
             val normalizedActiveSpan = HyperIconProtocol.IconSpan.fromCodeOrDefault(entry.activeSpan).code
@@ -84,9 +87,19 @@ object HyperIconJson {
                 .sortedBy { it.ordinal }
                 .map { it.code }
                 .ifEmpty { listOf(normalizedActiveSpan) }
+            val validCustomSpans = if (migrateFromLegacySchema) {
+                validSpans
+            } else {
+                entry.customImageSpans
+                    .mapNotNull { HyperIconProtocol.IconSpan.fromCodeOrNull(it) }
+                    .distinct()
+                    .sortedBy { it.ordinal }
+                    .map { it.code }
+            }
             val cleanEntry = entry.copy(
                 activeSpan = normalizedActiveSpan,
                 availableSpans = validSpans,
+                customImageSpans = validCustomSpans,
             )
             val existing = normalizedIcons[entry.packageName]
             if (existing == null || cleanEntry.updatedAt >= existing.updatedAt) {

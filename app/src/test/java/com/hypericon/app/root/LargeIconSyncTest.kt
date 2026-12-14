@@ -91,8 +91,9 @@ class LargeIconSyncTest {
 
         val sync = LargeIconSync(shell, tempFolder.newFolder("stage"))
         val vaultPng = File(tempFolder.newFolder("vault"), "com.example.refsnap_2x1.png").apply {
-            writeBytes(PngValidatorTest.buildMinimalPng(1024, 512))
+            writeBytes(PngValidatorTest.buildMinimalPng(880, 320))
         }
+        assertTrue(LargeIconSync.TRANSFORM_CONFIG_XML.contains("value=\"${LargeIconSync.ENABLE_SYSTEM_ICON_MASK}\""))
 
         val applyRes = sync.applyLargeIcon(
             apkPath = "/data/app/base.apk",

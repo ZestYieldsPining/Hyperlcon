@@ -38,10 +38,10 @@
 - **文件命名规范**（V1 + V2 统一）：
   - 主图文件：`{packageName}_{spanX}x{spanY}.png`
     - `1x1`：`512×512` PNG（轨道 A 主流程）
-    - `2x1`：`1024×512` PNG（轨道 B 原生大图标）
-    - `1x2`：`512×1024` PNG（轨道 B 原生大图标）
-    - `2x2`：`1024×1024` PNG（轨道 B 原生大图标）
-  - 配置文件：`config.json`（Schema V3，记录 `globalEnabled`、`verboseDiagnosticLog`、`defaultCurvature` 及每个 `packageName` 的 `activeSpan`、`availableSpans`、背景垫色、曲率与更新时间）
+    - `2x1`：`880×320` PNG（轨道 B 原生大图标，对齐 HyperOS 4 `icon_mask_2x1` 官方 `440×160` 比例）
+    - `1x2`：`372×880` PNG（轨道 B 原生大图标，对齐 `icon_mask_1x2` 官方 `186×440` 比例）
+    - `2x2`：`880×880` PNG（轨道 B 原生大图标，对齐 `icon_mask_2x2` 官方 `440×440` 比例）
+  - 配置文件：`config.json`（Schema V4，记录 `globalEnabled`、`verboseDiagnosticLog`、`defaultCurvature` 及每个 `packageName` 的 `activeSpan`、`availableSpans`、`customImageSpans`、背景垫色、曲率与更新时间）
   - 诊断日志：`diagnostic.log`（仅在错误或显式开启详细诊断日志时记录）
 
 ### 3.2 轨道 A：1×1 原生主题目录直写协议
@@ -52,9 +52,11 @@
 ### 3.3 轨道 B：V2 真·原生本体大图标 (`large_icons`) 通路
 - **写入布局**（`mode = desktop | drawer`，通过 `supportLargeIcon` 免 Root 探测）：
   - `/data/system/theme/large_icons/0/apps/{mode}/{packageName}/{span}/res/drawable-xxhdpi/{packageName}.png`
-  - `/data/system/theme/large_icons/0/apps/{mode}/{packageName}/transform_config.xml`（`enableIconMask="false"`）
+  - `/data/system/theme/large_icons/0/apps/{mode}/{packageName}/transform_config.xml`（默认 `enableIconMask="true"` 由澎湃原生大图标遮罩裁剪，若需自控圆角可在 `LargeIconSync.ENABLE_SYSTEM_ICON_MASK` 切换）
   - `/data/system/theme/large_icons/0/apps/{mode}/runtime_largeicon.config`（只读改合并写入，严格保留非 HyperIcon 条目）
   - 权限与安全上下文：目录 `755`，文件 `644`，`chcon -R u:object_r:theme_data_file:s0`（禁止 `chown`）。
+- **无图直接改尺寸（自适应大图标生成）**：
+  - `AdaptiveLargeIconGenerator` 优先读取用户自定义 `1×1` 贴图或目标应用 `AdaptiveIconDrawable` 前景/背景分层渲染；对旧版单层图标分析边缘色彩纯度，纯色底自动羽化融边扩充，复杂多色底自动生成柔和氛围衬底，保持中心 Logo 零拉伸。
 - **原地变形触发（`LargeIconBridgeCli`）**：
   - 以 KernelSU Root 运行 `CLASSPATH=<base.apk> app_process /system/bin com.hypericon.app.root.LargeIconBridgeCli` 调用 `maml_provider.changeLargeIcon` 与 `bigicon.iconsize.convertIconSize`（带 `relativePackageList`）。
   - 缩回 `1x1` 或恢复默认时，清理对应 `{packageName}` 子目录并从 `runtime_largeicon.config` 摘除该包后，调用 `convertIconSize(iconSize="1x1", isDefault=true, productId="default")`。
@@ -67,7 +69,9 @@
 - **主界面（应用列表页）**：
   - 全局「启用 / 暂停」开关：联动控制 1×1 原生覆写与所有 2×1/1×2/2×2 大图标（暂停时缩回原生 1×1 并保留仓库全尺寸图片）。
   - 右上角菜单：切主题一键恢复（「重新应用全部图标」含大图标）、刷新桌面生效、设置/备份/排错、兜底强行重启桌面。
-  - 已替换应用行展示「原小图 → 新大图」对比、**可点击的已裁剪画幅胶囊（如 `1×1`、`2×1`、`1×2`、`2×2`）**——点选其他已保存画幅即可**零选图一键原地切换桌面图标尺寸**！
+  - **换图与华容改尺寸双功能独立解耦**：
+    - 每一个应用行常驻展示四联尺寸胶囊（`1×1`、`2×1`、`1×2`、`2×2`），**无需先换图即可一键将任意应用切换为对应华容尺寸**（自动从应用原图标或自定义 `1×1` 图标自适应构图）；带有用户独立上传图片的尺寸显示绿色圆点标记；
+    - 右侧常驻独立「换图」按钮触发选图裁剪，已修改应用（换图或改尺寸）显示「还原」按钮。
 - **四画幅手势裁剪页**：
   - 顶部 `1:1 / 2:1 / 1:2 / 2:2` 分段切换条（带已保存绿点提示）与居中限高多比例画布；
   - 等角矩形超椭圆预览与 `DST_IN` 抗锯齿透明四角烘焙，支持双指缩放、单指平移、「铺满 / 85% 留白」、曲率滑块及 5 种垫色（含自动边缘主色）；

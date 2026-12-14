@@ -168,8 +168,9 @@ class IconVaultStore(val vaultDir: File) {
     suspend fun resolveActive1x1ThemeFiles(config: HyperIconConfig): Map<String, File> =
         withContext(Dispatchers.IO) {
             val map = LinkedHashMap<String, File>(config.icons.size)
-            for (pkg in config.icons.keys) {
+            for ((pkg, entry) in config.icons) {
                 if (!HyperIconProtocol.isValidPackageName(pkg)) continue
+                if (HyperIconProtocol.IconSpan.SPAN_1X1.code !in entry.customImageSpans) continue
                 val file1x1 = getVaultIconFile(pkg, HyperIconProtocol.IconSpan.SPAN_1X1)
                 if (file1x1 != null) {
                     map[pkg] = file1x1

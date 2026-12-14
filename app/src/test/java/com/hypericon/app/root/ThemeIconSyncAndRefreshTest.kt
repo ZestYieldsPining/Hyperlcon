@@ -90,8 +90,8 @@ class ThemeIconSyncAndRefreshTest {
         val vaultDir = tempFolder.newFolder("vault_strict_1x1")
         val store = IconVaultStore(vaultDir)
         store.saveVaultIcon("com.example.both", HyperIconProtocol.IconSpan.SPAN_1X1, PngValidatorTest.buildMinimalPng(512, 512))
-        store.saveVaultIcon("com.example.both", HyperIconProtocol.IconSpan.SPAN_2X1, PngValidatorTest.buildMinimalPng(1024, 512))
-        store.saveVaultIcon("com.example.widgetonly", HyperIconProtocol.IconSpan.SPAN_2X2, PngValidatorTest.buildMinimalPng(1024, 1024))
+        store.saveVaultIcon("com.example.both", HyperIconProtocol.IconSpan.SPAN_2X1, PngValidatorTest.buildMinimalPng(880, 320))
+        store.saveVaultIcon("com.example.widgetonly", HyperIconProtocol.IconSpan.SPAN_2X2, PngValidatorTest.buildMinimalPng(880, 880))
 
         val config = HyperIconConfig(
             icons = mapOf(
@@ -99,11 +99,13 @@ class ThemeIconSyncAndRefreshTest {
                     packageName = "com.example.both",
                     activeSpan = "2x1",
                     availableSpans = listOf("1x1", "2x1"),
+                    customImageSpans = listOf("1x1", "2x1"),
                 ),
                 "com.example.widgetonly" to CustomIconEntry(
                     packageName = "com.example.widgetonly",
                     activeSpan = "2x2",
                     availableSpans = listOf("2x2"),
+                    customImageSpans = emptyList(),
                 ),
             ),
         )

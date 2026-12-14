@@ -1,8 +1,14 @@
 package com.hypericon.app.ui.crop
 
 import android.graphics.Bitmap
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+
+data class BorderColorAnalysis(
+    val dominantArgb: Int,
+    val uniformity: Float,
+)
 
 /**
  * Extracts the dominant opaque color along the border of an icon image
@@ -11,6 +17,89 @@ import kotlin.math.min
 object EdgeColorExtractor {
 
     private const val DEFAULT_FALLBACK_ARGB = 0xFFFFFFFF.toInt()
+    private const val UNIFORMITY_MANHATTAN_THRESHOLD = 48
+
+    fun analyzeBorderColor(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        fallbackArgb: Int = DEFAULT_FALLBACK_ARGB,
+    ): BorderColorAnalysis {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) {
+            return BorderColorAnalysis(dominantArgb = fallbackArgb, uniformity = 1f)
+        }
+
+        val outerX = max(1, (width * 0.10f).toInt())
+        val innerX = max(outerX + 1, (width * 0.16f).toInt())
+        val outerY = max(1, (height * 0.10f).toInt())
+        val innerY = max(outerY + 1, (height * 0.16f).toInt())
+
+        val counts = HashMap<Int, Int>()
+        val sumR = HashMap<Int, Long>()
+        val sumG = HashMap<Int, Long>()
+        val sumB = HashMap<Int, Long>()
+        val sampledOpaque = ArrayList<Int>()
+
+        for (y in outerY until (height - outerY)) {
+            val inTopStrip = y in outerY until innerY
+            val inBottomStrip = y in (height - innerY) until (height - outerY)
+            for (x in outerX until (width - outerX)) {
+                val inLeftStrip = x in outerX until innerX
+                val inRightStrip = x in (width - innerX) until (width - outerX)
+                if (!inTopStrip && !inBottomStrip && !inLeftStrip && !inRightStrip) {
+                    continue
+                }
+                val argb = pixels[y * width + x]
+                val alpha = (argb ushr 24) and 0xFF
+                if (alpha < 128) continue
+
+                sampledOpaque.add(argb)
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                val bucket = ((r ushr 4) shl 8) or ((g ushr 4) shl 4) or (b ushr 4)
+
+                counts[bucket] = (counts[bucket] ?: 0) + 1
+                sumR[bucket] = (sumR[bucket] ?: 0L) + r
+                sumG[bucket] = (sumG[bucket] ?: 0L) + g
+                sumB[bucket] = (sumB[bucket] ?: 0L) + b
+            }
+        }
+
+        if (sampledOpaque.isEmpty() || counts.isEmpty()) {
+            return BorderColorAnalysis(dominantArgb = fallbackArgb, uniformity = 1f)
+        }
+
+        var bestBucket = -1
+        var bestCount = 0
+        for ((bucket, count) in counts) {
+            if (count > bestCount) {
+                bestCount = count
+                bestBucket = bucket
+            }
+        }
+        if (bestBucket < 0 || bestCount <= 0) {
+            return BorderColorAnalysis(dominantArgb = fallbackArgb, uniformity = 1f)
+        }
+
+        val domR = ((sumR[bestBucket] ?: 0L) / bestCount).toInt().coerceIn(0, 255)
+        val domG = ((sumG[bestBucket] ?: 0L) / bestCount).toInt().coerceIn(0, 255)
+        val domB = ((sumB[bestBucket] ?: 0L) / bestCount).toInt().coerceIn(0, 255)
+        val dominantArgb = (0xFF shl 24) or (domR shl 16) or (domG shl 8) or domB
+
+        var matching = 0
+        for (argb in sampledOpaque) {
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            val dist = abs(r - domR) + abs(g - domG) + abs(b - domB)
+            if (dist <= UNIFORMITY_MANHATTAN_THRESHOLD) {
+                matching++
+            }
+        }
+        val uniformity = matching.toFloat() / sampledOpaque.size.toFloat()
+        return BorderColorAnalysis(dominantArgb = dominantArgb, uniformity = uniformity)
+    }
 
     fun extractEdgeDominantColorArgb(
         pixels: IntArray,

@@ -39,14 +39,15 @@ class IconBackupManagerTest {
                     packageName = "com.tencent.mm",
                     activeSpan = "2x1",
                     availableSpans = listOf("1x1", "2x1", "1x2", "2x2"),
+                    customImageSpans = listOf("1x1", "2x1", "1x2", "2x2"),
                 ),
             ),
         )
         File(srcDir, "config.json").writeText(HyperIconJson.encodeConfig(config))
         File(srcDir, "com.tencent.mm_1x1.png").writeBytes(PngValidatorTest.buildMinimalPng(512, 512))
-        File(srcDir, "com.tencent.mm_2x1.png").writeBytes(PngValidatorTest.buildMinimalPng(1024, 512))
-        File(srcDir, "com.tencent.mm_1x2.png").writeBytes(PngValidatorTest.buildMinimalPng(512, 1024))
-        File(srcDir, "com.tencent.mm_2x2.png").writeBytes(PngValidatorTest.buildMinimalPng(1024, 1024))
+        File(srcDir, "com.tencent.mm_2x1.png").writeBytes(PngValidatorTest.buildMinimalPng(880, 320))
+        File(srcDir, "com.tencent.mm_1x2.png").writeBytes(PngValidatorTest.buildMinimalPng(372, 880))
+        File(srcDir, "com.tencent.mm_2x2.png").writeBytes(PngValidatorTest.buildMinimalPng(880, 880))
         File(srcDir, "unrelated.txt").writeText("ignored")
 
         val zipOut = ByteArrayOutputStream()
@@ -98,6 +99,7 @@ class IconBackupManagerTest {
                         packageName = "com.tencent.mm",
                         activeSpan = "2x1",
                         availableSpans = listOf("1x1", "2x1"),
+                        customImageSpans = listOf("1x1", "2x1"),
                     ),
                 ),
             )
@@ -110,7 +112,7 @@ class IconBackupManagerTest {
             zos.closeEntry()
 
             zos.putNextEntry(ZipEntry("com.tencent.mm_2x1.png"))
-            zos.write(PngValidatorTest.buildMinimalPng(1024, 512))
+            zos.write(PngValidatorTest.buildMinimalPng(880, 320))
             zos.closeEntry()
         }
 

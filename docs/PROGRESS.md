@@ -115,3 +115,9 @@
   - 彻底移除 `widget/` 包、`WidgetSpanResolverTest`、微件 XML/布局资源及清单元数据，恢复 **0 `<service>`、0 `<receiver>`、0 电池优化豁免**。
   - 协议与 Root 引擎（`data/` & `root/`）：Schema v3 清理微件绑定；新增 `LargeIconBridgeCli.java`（含 ProGuard keep 规则）与 `LargeIconSync.kt`，实现 `/data/system/theme/large_icons/0/apps/{mode}/` 分目录读写、`runtime_largeicon.config` 保留非 HyperIcon 条目增量合并、`enableIconMask=false` 配置、SELinux 上下文修复及原地变形/恢复调用。
   - UI 与单测（`ui/` & `test/`）：列表页改为可点击尺寸胶囊（`1×1`/`2×1`/`1×2`/`2×2`），已裁剪尺寸支持一键原地切换；新增 `LargeIconSyncTest.kt`，更新 `HyperIconConfigTest`、`IconBackupManagerTest` 与 `AppListMergeAndOrphanCleanupTest`。
+
+### V2.0-r2 体验升级（2026-12-14）— 换图与华容解耦 + 官方比例自适应大图标
+- **已完成**：
+  - 协议与 Schema v4：将 `2×1` / `1×2` / `2×2` 导出分辨率对齐 `MIUIThemeManager` 官方 2× 比例（`880×320`、`372×880`、`880×880`），新增 `CustomIconEntry.customImageSpans` 区分用户自定义贴图与自动自适应大图标，无缝迁移旧版配置。
+  - 自适应构图与原生遮罩：新增 `EdgeColorExtractor.analyzeBorderColor` 边缘均匀度分析与 `AdaptiveLargeIconGenerator`（支持 `AdaptiveIconDrawable` 前后分层扩展、纯色底柔和融边扩展、复杂底模糊氛围衬底，杜绝中心图标拉伸与生硬内框）；`transform_config.xml` 启用 `enableIconMask` 原生系统圆角贴合。
+  - 交互解耦（`AppListScreen` & `HyperIconViewModel` & `IconCropScreen`）：每行应用直接常驻 `1×1 / 2×1 / 1×2 / 2×2` 华容切换胶囊与独立「换图 / 还原」按钮，支持零换图原地改尺寸与单尺寸独立换图。

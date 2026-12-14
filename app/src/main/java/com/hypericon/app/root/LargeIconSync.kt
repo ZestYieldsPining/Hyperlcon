@@ -294,8 +294,9 @@ class LargeIconSync(
     }
 
     companion object {
+        const val ENABLE_SYSTEM_ICON_MASK = true
         const val TRANSFORM_CONFIG_XML =
-            "<TransformConfig><Config name=\"enableIconMask\" value=\"false\" /></TransformConfig>\n"
+            "<TransformConfig><Config name=\"enableIconMask\" value=\"$ENABLE_SYSTEM_ICON_MASK\" /></TransformConfig>\n"
 
         private val compactJson = Json {
             prettyPrint = false

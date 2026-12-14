@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.hypericon.app.data.CustomIconEntry
 import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.InstalledAppInfo
+import com.hypericon.app.root.LargeIconSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -216,12 +217,16 @@ fun IconCropScreen(
                     Button(
                         onClick = {
                             val bmp = decodedBitmap ?: return@Button
+                            val applyMask =
+                                selectedSpan == HyperIconProtocol.IconSpan.SPAN_1X1 ||
+                                    !LargeIconSync.ENABLE_SYSTEM_ICON_MASK
                             val pngBytes = IconCropRenderer.bakeToPngBytes(
                                 source = bmp,
                                 transform = transform,
                                 backgroundColorArgb = selectedBgArgb,
                                 curvature = curvature,
                                 span = selectedSpan,
+                                applySquircleMask = applyMask,
                             )
                             onSave(
                                 selectedSpan,
@@ -356,7 +361,7 @@ fun IconCropScreen(
                     .height(296.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                val targetRatio = selectedSpan.spanX.toFloat() / selectedSpan.spanY.toFloat()
+                val targetRatio = selectedSpan.exportWidth.toFloat() / selectedSpan.exportHeight.toFloat()
                 val containerRatio = maxWidth / maxHeight
                 val canvasWidthDp = if (containerRatio > targetRatio) maxHeight * targetRatio else maxWidth
                 val canvasHeightDp = if (containerRatio > targetRatio) maxHeight else maxWidth / targetRatio
@@ -510,6 +515,9 @@ fun IconCropScreen(
                 }
             }
 
+            val usesNativeSystemMask =
+                selectedSpan != HyperIconProtocol.IconSpan.SPAN_1X1 &&
+                    LargeIconSync.ENABLE_SYSTEM_ICON_MASK
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -517,33 +525,41 @@ fun IconCropScreen(
                     .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (usesNativeSystemMask) {
                     Text(
-                        text = "圆角曲率微调",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = String.format(Locale.US, "%.2f（点击重置）", curvature),
+                        text = "圆角由澎湃桌面原生大图标遮罩自动裁剪",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { curvature = SquirclePath.DEFAULT_CURVATURE },
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "圆角曲率微调",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2f（点击重置）", curvature),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clickable { curvature = SquirclePath.DEFAULT_CURVATURE },
+                        )
+                    }
+                    Slider(
+                        value = curvature,
+                        onValueChange = { curvature = it },
+                        valueRange = SquirclePath.MIN_CURVATURE..SquirclePath.MAX_CURVATURE,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
                     )
                 }
-                Slider(
-                    value = curvature,
-                    onValueChange = { curvature = it },
-                    valueRange = SquirclePath.MIN_CURVATURE..SquirclePath.MAX_CURVATURE,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                )
             }
 
             Column(

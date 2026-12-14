@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -51,12 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hypericon.app.data.CustomIconEntry
 import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.InstalledAppInfo
@@ -411,43 +414,52 @@ private fun AppListRow(
     val originalBitmap by produceState<ImageBitmap?>(initialValue = null, app.packageName) {
         value = iconLoader.loadOriginalIcon(app.packageName)
     }
+    val customImageSpans = customEntry?.customImageSpans.orEmpty()
+    val hasCustomImage = customEntry != null && customImageSpans.isNotEmpty()
     val customBitmap by produceState<ImageBitmap?>(
         initialValue = null,
         previewFile?.absolutePath,
         customEntry?.updatedAt,
+        hasCustomImage,
     ) {
-        value = if (customEntry != null) {
-            iconLoader.loadCustomPreview(previewFile, customEntry.updatedAt)
+        value = if (hasCustomImage) {
+            iconLoader.loadCustomPreview(previewFile, customEntry!!.updatedAt)
         } else {
             null
         }
     }
+    val activeSpanCode = customEntry?.activeSpan ?: HyperIconProtocol.IconSpan.SPAN_1X1.code
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !isBusy, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (customEntry != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                IconThumbnail(bitmap = originalBitmap, size = 28.dp, cornerRadius = 7.dp)
-                Text(
-                    text = "→",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                IconThumbnail(bitmap = customBitmap ?: originalBitmap, size = 46.dp, cornerRadius = 11.dp)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = !isBusy, onClick = onClick),
+        ) {
+            if (hasCustomImage) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconThumbnail(bitmap = originalBitmap, size = 24.dp, cornerRadius = 6.dp)
+                    Text(
+                        text = "→",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    IconThumbnail(bitmap = customBitmap ?: originalBitmap, size = 42.dp, cornerRadius = 10.dp)
+                }
+            } else {
+                IconThumbnail(bitmap = originalBitmap, size = 44.dp, cornerRadius = 11.dp)
             }
-        } else {
-            IconThumbnail(bitmap = originalBitmap, size = 46.dp, cornerRadius = 11.dp)
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
         Column(
             modifier = Modifier.weight(1f),
@@ -484,61 +496,93 @@ private fun AppListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (customEntry != null && availableSpans.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(top = 2.dp),
-                ) {
-                    availableSpans.sortedBy { it.ordinal }.forEach { span ->
-                        val isActive = customEntry.activeSpan == span.code
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(top = 3.dp),
+            ) {
+                HyperIconProtocol.IconSpan.entries.forEach { span ->
+                    val isActive = activeSpanCode == span.code
+                    val hasCustomForSpan = span.code in customImageSpans
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(
+                                if (isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            )
+                            .then(
+                                if (!isActive) {
+                                    Modifier
+                                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(7.dp))
+                                        .clickable(enabled = !isBusy) { onSwitchSpan(span) }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    ) {
                         Text(
                             text = "${span.spanX}×${span.spanY}",
-                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (isActive) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (isActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                )
-                                .then(
-                                    if (!isActive) {
-                                        Modifier
-                                            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-                                            .clickable(enabled = !isBusy) { onSwitchSpan(span) }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
+                        if (hasCustomForSpan) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isActive) Color(0xFF4CD964) else Color(0xFF1E7E34),
+                                    ),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (customEntry != null) {
-            Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             OutlinedButton(
-                onClick = onRestore,
+                onClick = onClick,
                 enabled = !isBusy,
                 shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp),
             ) {
                 Text(
-                    text = "恢复默认",
+                    text = "换图",
                     style = MaterialTheme.typography.labelMedium,
                 )
+            }
+            if (customEntry != null) {
+                TextButton(
+                    onClick = onRestore,
+                    enabled = !isBusy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(26.dp),
+                ) {
+                    Text(
+                        text = "还原",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

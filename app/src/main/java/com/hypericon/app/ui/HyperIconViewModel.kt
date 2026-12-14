@@ -19,6 +19,7 @@ import com.hypericon.app.root.LibsuRootShellClient
 import com.hypericon.app.root.PngValidationResult
 import com.hypericon.app.root.PngValidator
 import com.hypericon.app.root.ThemeIconSync
+import com.hypericon.app.ui.crop.AdaptiveLargeIconGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +31,7 @@ import java.io.File
 
 enum class AppFilter(val label: String) {
     ALL("全部"),
-    REPLACED("已替换"),
+    REPLACED("已修改"),
     DUAL("含双开"),
     SYSTEM("系统"),
 }
@@ -266,7 +267,8 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isBusy = true) }
 
             val currentConfig = _uiState.value.config
-            val previousSpan = currentConfig.icons[app.packageName]?.activeSpan
+            val existingEntry = currentConfig.icons[app.packageName]
+            val previousSpan = existingEntry?.activeSpan
             val mode = currentLauncherMode()
             val updatedAt = System.currentTimeMillis()
 
@@ -284,6 +286,18 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     span = span,
                     pngBytes = pngBytes,
                 )
+                val updatedCustomSpans = (existingEntry?.customImageSpans.orEmpty() + span.code)
+                    .mapNotNull { HyperIconProtocol.IconSpan.fromCodeOrNull(it) }
+                    .distinct()
+                    .sortedBy { it.ordinal }
+                    .map { it.code }
+                if (span == HyperIconProtocol.IconSpan.SPAN_1X1) {
+                    // Remove stale auto-generated large icons so future auto-adaptation picks up the new 1x1 art.
+                    HyperIconProtocol.IconSpan.entries
+                        .filter { it != HyperIconProtocol.IconSpan.SPAN_1X1 && it.code !in updatedCustomSpans }
+                        .forEach { autoSpan -> vaultStore.deleteVaultIcon(app.packageName, autoSpan) }
+                }
+
                 val availableSpans = vaultStore.listAvailableSpans(app.packageName)
                 val newEntry = CustomIconEntry(
                     packageName = app.packageName,
@@ -292,6 +306,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     activeSpan = span.code,
                     updatedAt = updatedAt,
                     availableSpans = availableSpans.map { it.code },
+                    customImageSpans = updatedCustomSpans,
                 )
                 val updatedConfig = currentConfig.copy(
                     defaultCurvature = curvature,
@@ -368,62 +383,196 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             if (!ensureRootForMutation()) return@launch
             val currentConfig = _uiState.value.config
-            val currentEntry = currentConfig.icons[app.packageName] ?: return@launch
-            if (currentEntry.activeSpan == targetSpan.code) return@launch
-
-            val vaultFile = vaultStore.getVaultIconFile(app.packageName, targetSpan)
-            if (vaultFile == null) {
-                showMessage("尚未裁剪 ${app.label} 的 ${targetSpan.spanX}×${targetSpan.spanY} 贴图")
-                return@launch
-            }
+            val currentEntry = currentConfig.icons[app.packageName]
+            val currentSpan = currentEntry?.activeSpan
+                ?.let { HyperIconProtocol.IconSpan.fromCodeOrNull(it) }
+                ?: HyperIconProtocol.IconSpan.SPAN_1X1
+            if (currentSpan == targetSpan) return@launch
 
             _uiState.update { it.copy(isBusy = true) }
             val mode = currentLauncherMode()
             val updatedAt = System.currentTimeMillis()
-            val updatedEntry = currentEntry.copy(
-                activeSpan = targetSpan.code,
-                updatedAt = updatedAt,
-            )
-            val updatedConfig = currentConfig.copy(
-                icons = currentConfig.icons + (app.packageName to updatedEntry),
-            )
+            val customImageSpans = currentEntry?.customImageSpans.orEmpty()
+                .mapNotNull { HyperIconProtocol.IconSpan.fromCodeOrNull(it) }
+                .distinct()
+                .sortedBy { it.ordinal }
+                .map { it.code }
 
             val result = runCatching {
-                vaultStore.writeConfig(updatedConfig)
-                var largeConvertOk: Boolean? = null
-                if (updatedConfig.globalEnabled) {
-                    if (targetSpan == HyperIconProtocol.IconSpan.SPAN_1X1) {
-                        largeIconSync.removeLargeIconAndShrinkTo1x1(apkPath, mode, app.packageName)
-                        themeIconSync.applyIcon(app.packageName, vaultFile).getOrThrow()
-                        LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                if (targetSpan == HyperIconProtocol.IconSpan.SPAN_1X1) {
+                    largeIconSync.removeLargeIconAndShrinkTo1x1(apkPath, mode, app.packageName)
+                    val custom1x1File = if (HyperIconProtocol.IconSpan.SPAN_1X1.code in customImageSpans) {
+                        vaultStore.getVaultIconFile(app.packageName, HyperIconProtocol.IconSpan.SPAN_1X1)
                     } else {
+                        null
+                    }
+                    when {
+                        custom1x1File != null -> {
+                            val updatedEntry = (currentEntry ?: CustomIconEntry(packageName = app.packageName)).copy(
+                                activeSpan = HyperIconProtocol.IconSpan.SPAN_1X1.code,
+                                updatedAt = updatedAt,
+                                customImageSpans = customImageSpans,
+                            )
+                            val updatedConfig = currentConfig.copy(
+                                icons = currentConfig.icons + (app.packageName to updatedEntry),
+                            )
+                            vaultStore.writeConfig(updatedConfig)
+                            if (updatedConfig.globalEnabled) {
+                                themeIconSync.applyIcon(app.packageName, custom1x1File).getOrThrow()
+                                LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                            }
+                            SwitchOutcome(
+                                config = updatedConfig,
+                                previewFile = custom1x1File,
+                                spanSet = vaultStore.listAvailableSpans(app.packageName).toSet(),
+                                largeConvertOk = null,
+                            )
+                        }
+                        customImageSpans.isEmpty() -> {
+                            vaultStore.deleteVaultIcons(app.packageName)
+                            themeIconSync.removeIcon(app.packageName)
+                            val updatedConfig = currentConfig.copy(
+                                icons = currentConfig.icons - app.packageName,
+                            )
+                            vaultStore.writeConfig(updatedConfig)
+                            if (updatedConfig.globalEnabled) {
+                                LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                            }
+                            SwitchOutcome(
+                                config = updatedConfig,
+                                previewFile = null,
+                                spanSet = emptySet(),
+                                largeConvertOk = null,
+                            )
+                        }
+                        else -> {
+                            themeIconSync.removeIcon(app.packageName)
+                            val updatedEntry = currentEntry!!.copy(
+                                activeSpan = HyperIconProtocol.IconSpan.SPAN_1X1.code,
+                                updatedAt = updatedAt,
+                                customImageSpans = customImageSpans,
+                            )
+                            val updatedConfig = currentConfig.copy(
+                                icons = currentConfig.icons + (app.packageName to updatedEntry),
+                            )
+                            vaultStore.writeConfig(updatedConfig)
+                            if (updatedConfig.globalEnabled) {
+                                LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                            }
+                            SwitchOutcome(
+                                config = updatedConfig,
+                                previewFile = vaultStore.resolveBestVaultFileForSpan(
+                                    app.packageName,
+                                    HyperIconProtocol.IconSpan.SPAN_1X1,
+                                ),
+                                spanSet = vaultStore.listAvailableSpans(app.packageName).toSet(),
+                                largeConvertOk = null,
+                            )
+                        }
+                    }
+                } else {
+                    val hasCustomTarget = targetSpan.code in customImageSpans
+                    val existingCustomFile = if (hasCustomTarget) {
+                        vaultStore.getVaultIconFile(app.packageName, targetSpan)
+                    } else {
+                        null
+                    }
+                    val targetFile = existingCustomFile ?: run {
+                        val custom1x1File = if (HyperIconProtocol.IconSpan.SPAN_1X1.code in customImageSpans) {
+                            vaultStore.getVaultIconFile(app.packageName, HyperIconProtocol.IconSpan.SPAN_1X1)
+                        } else {
+                            null
+                        }
+                        val curvature = currentEntry?.cornerCurvature ?: currentConfig.defaultCurvature
+                        val generatedBytes = withContext(Dispatchers.Default) {
+                            AdaptiveLargeIconGenerator.generateFromAppOrCustom1x1(
+                                context = getApplication(),
+                                packageName = app.packageName,
+                                custom1x1File = custom1x1File,
+                                span = targetSpan,
+                                applySquircleMask = !LargeIconSync.ENABLE_SYSTEM_ICON_MASK,
+                                curvature = curvature,
+                            )
+                        }
+                        val validation = PngValidator.validateWithAndroidDecoder(
+                            generatedBytes,
+                            expectedSpan = targetSpan,
+                        )
+                        if (validation is PngValidationResult.Invalid) {
+                            error("自适应大图标生成失败：${validation.reason}")
+                        }
+                        vaultStore.saveVaultIcon(
+                            packageName = app.packageName,
+                            span = targetSpan,
+                            pngBytes = generatedBytes,
+                        )
+                    }
+
+                    val availableSpans = vaultStore.listAvailableSpans(app.packageName)
+                    val baseEntry = currentEntry ?: CustomIconEntry(
+                        packageName = app.packageName,
+                        cornerCurvature = currentConfig.defaultCurvature,
+                    )
+                    val updatedEntry = baseEntry.copy(
+                        activeSpan = targetSpan.code,
+                        updatedAt = updatedAt,
+                        availableSpans = availableSpans.map { it.code },
+                        customImageSpans = customImageSpans,
+                    )
+                    val updatedConfig = currentConfig.copy(
+                        icons = currentConfig.icons + (app.packageName to updatedEntry),
+                    )
+                    vaultStore.writeConfig(updatedConfig)
+
+                    var largeConvertOk: Boolean? = null
+                    if (updatedConfig.globalEnabled) {
                         val res = largeIconSync.applyLargeIcon(
                             apkPath = apkPath,
                             mode = mode,
                             packageName = app.packageName,
                             span = targetSpan,
-                            vaultPngFile = vaultFile,
+                            vaultPngFile = targetFile,
                             updatedAt = updatedAt,
                         ).getOrThrow()
                         largeConvertOk = res.conversionSucceeded
                     }
+                    SwitchOutcome(
+                        config = updatedConfig,
+                        previewFile = targetFile,
+                        spanSet = availableSpans.toSet(),
+                        largeConvertOk = largeConvertOk,
+                    )
                 }
-                largeConvertOk
             }
 
-            result.onSuccess { largeOk ->
+            result.onSuccess { outcome ->
                 refreshHealthOnly()
                 val msg = when {
-                    !updatedConfig.globalEnabled -> "已设为 ${targetSpan.spanX}×${targetSpan.spanY}（当前全局已暂停）"
-                    targetSpan == HyperIconProtocol.IconSpan.SPAN_1X1 -> "已将 ${app.label} 切回 1×1 并刷新桌面"
-                    largeOk == true -> "已将 ${app.label} 原地切换为 ${targetSpan.spanX}×${targetSpan.spanY}"
-                    else -> "未能原地切换，请确认 ${app.label} 位于桌面主屏（非文件夹/底栏）且周围有空位"
+                    !outcome.config.globalEnabled ->
+                        "已设为 ${targetSpan.spanX}×${targetSpan.spanY}（当前全局已暂停）"
+                    targetSpan == HyperIconProtocol.IconSpan.SPAN_1X1 ->
+                        "已将 ${app.label} 切回 1×1 并刷新桌面"
+                    outcome.largeConvertOk == true ->
+                        "已将 ${app.label} 设为 ${targetSpan.spanX}×${targetSpan.spanY}"
+                    else ->
+                        "未能原地切换，请确认 ${app.label} 位于桌面主屏（非文件夹/底栏）且周围有空位"
                 }
                 _uiState.update { state ->
+                    val nextPreviews = if (outcome.previewFile != null) {
+                        state.previewFiles + (app.packageName to outcome.previewFile)
+                    } else {
+                        state.previewFiles - app.packageName
+                    }
+                    val nextSpans = if (outcome.spanSet.isNotEmpty()) {
+                        state.availableSpansByPkg + (app.packageName to outcome.spanSet)
+                    } else {
+                        state.availableSpansByPkg - app.packageName
+                    }
                     state.copy(
                         isBusy = false,
-                        config = updatedConfig,
-                        previewFiles = state.previewFiles + (app.packageName to vaultFile),
+                        config = outcome.config,
+                        previewFiles = nextPreviews,
+                        availableSpansByPkg = nextSpans,
                         snackbarMessage = msg,
                     )
                 }
@@ -674,6 +823,13 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
     private data class SaveOutcome(
         val config: HyperIconConfig,
         val savedFile: File,
+        val spanSet: Set<HyperIconProtocol.IconSpan>,
+        val largeConvertOk: Boolean?,
+    )
+
+    private data class SwitchOutcome(
+        val config: HyperIconConfig,
+        val previewFile: File?,
         val spanSet: Set<HyperIconProtocol.IconSpan>,
         val largeConvertOk: Boolean?,
     )

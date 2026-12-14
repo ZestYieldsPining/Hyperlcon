@@ -127,29 +127,17 @@ object IconCropRenderer {
         backgroundColorArgb: Int,
         curvature: Float,
         span: HyperIconProtocol.IconSpan = HyperIconProtocol.IconSpan.SPAN_1X1,
+        applySquircleMask: Boolean = (span == HyperIconProtocol.IconSpan.SPAN_1X1),
     ): ByteArray {
         val outWidth = span.exportWidth
         val outHeight = span.exportHeight
         val outW = outWidth.toFloat()
         val outH = outHeight.toFloat()
+        val shouldMask = applySquircleMask || span == HyperIconProtocol.IconSpan.SPAN_1X1
         val output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
-        val mask = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+        val mask = if (shouldMask) Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888) else null
 
         try {
-            val maskCanvas = Canvas(mask)
-            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFFFFFFFF.toInt()
-                style = Paint.Style.FILL
-            }
-            val cornerUnitSide = SquirclePath.cornerUnitSideForSpan(outW, outH, span)
-            val squirclePath = SquirclePath.buildAndroidSquirclePath(
-                width = outW,
-                height = outH,
-                curvature = curvature,
-                cornerUnitSide = cornerUnitSide,
-            )
-            maskCanvas.drawPath(squirclePath, maskPaint)
-
             val outputCanvas = Canvas(output)
             outputCanvas.drawColor(backgroundColorArgb)
 
@@ -163,16 +151,32 @@ object IconCropRenderer {
             val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
             outputCanvas.drawBitmap(source, drawMatrix, bitmapPaint)
 
-            val xferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            if (mask != null) {
+                val maskCanvas = Canvas(mask)
+                val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFFFFFFFF.toInt()
+                    style = Paint.Style.FILL
+                }
+                val cornerUnitSide = SquirclePath.cornerUnitSideForSpan(outW, outH, span)
+                val squirclePath = SquirclePath.buildAndroidSquirclePath(
+                    width = outW,
+                    height = outH,
+                    curvature = curvature,
+                    cornerUnitSide = cornerUnitSide,
+                )
+                maskCanvas.drawPath(squirclePath, maskPaint)
+
+                val xferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                }
+                outputCanvas.drawBitmap(mask, 0f, 0f, xferPaint)
             }
-            outputCanvas.drawBitmap(mask, 0f, 0f, xferPaint)
 
             val stream = ByteArrayOutputStream()
             output.compress(Bitmap.CompressFormat.PNG, 100, stream)
             return stream.toByteArray()
         } finally {
-            mask.recycle()
+            mask?.recycle()
             output.recycle()
         }
     }
