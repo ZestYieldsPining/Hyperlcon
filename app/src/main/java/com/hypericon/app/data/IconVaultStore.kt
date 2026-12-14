@@ -178,6 +178,25 @@ class IconVaultStore(val vaultDir: File) {
             map
         }
 
+    /**
+     * Resolves all enabled multi-span (`2x1`, `1x2`, `2x2`) vault PNGs for Track B
+     * (`/data/system/theme/large_icons/`).
+     */
+    suspend fun resolveActiveLargeIconFiles(
+        config: HyperIconConfig,
+    ): List<Triple<String, HyperIconProtocol.IconSpan, File>> =
+        withContext(Dispatchers.IO) {
+            val list = ArrayList<Triple<String, HyperIconProtocol.IconSpan, File>>()
+            for ((pkg, entry) in config.icons) {
+                if (!HyperIconProtocol.isValidPackageName(pkg)) continue
+                val span = HyperIconProtocol.IconSpan.fromCodeOrDefault(entry.activeSpan)
+                if (span == HyperIconProtocol.IconSpan.SPAN_1X1) continue
+                val file = getVaultIconFile(pkg, span) ?: continue
+                list.add(Triple(pkg, span, file))
+            }
+            list
+        }
+
     suspend fun appendDiagnosticLog(
         tag: String,
         message: String,

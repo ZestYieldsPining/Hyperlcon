@@ -13,13 +13,12 @@ import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.IconVaultStore
 import com.hypericon.app.data.InstalledAppInfo
 import com.hypericon.app.data.OrphanCleanupManager
+import com.hypericon.app.root.LargeIconSync
 import com.hypericon.app.root.LauncherRefreshController
 import com.hypericon.app.root.LibsuRootShellClient
 import com.hypericon.app.root.PngValidationResult
 import com.hypericon.app.root.PngValidator
 import com.hypericon.app.root.ThemeIconSync
-import com.hypericon.app.widget.HyperGridWidgetUpdater
-import com.hypericon.app.widget.HyperOsPinPermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,11 +35,6 @@ enum class AppFilter(val label: String) {
     SYSTEM("系统"),
 }
 
-data class PendingPinPrompt(
-    val app: InstalledAppInfo,
-    val span: HyperIconProtocol.IconSpan,
-)
-
 data class HyperIconUiState(
     val isLoading: Boolean = true,
     val isBusy: Boolean = false,
@@ -52,7 +46,6 @@ data class HyperIconUiState(
     val selectedFilter: AppFilter = AppFilter.ALL,
     val previewFiles: Map<String, File> = emptyMap(),
     val availableSpansByPkg: Map<String, Set<HyperIconProtocol.IconSpan>> = emptyMap(),
-    val pendingPinPrompt: PendingPinPrompt? = null,
     val snackbarMessage: String? = null,
 )
 
@@ -61,12 +54,19 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
     private val shell = LibsuRootShellClient()
     private val vaultStore = IconVaultStore(application)
     private val themeIconSync = ThemeIconSync(shell)
+    private val largeIconSync = LargeIconSync(
+        shell = shell,
+        stageDir = File(application.cacheDir, "large_icon_stage"),
+    )
     private val appListRepository = AppListRepository(application, shell)
     private val backupManager = IconBackupManager(
         cacheDir = File(application.cacheDir, "backup"),
         vaultStore = vaultStore,
         themeIconSync = themeIconSync,
     )
+    private val apkPath: String
+        get() = getApplication<Application>().applicationInfo.sourceDir
+
     val iconLoader = AppIconLoader(application)
 
     private var orphanCleanupDone = false
@@ -82,12 +82,9 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            val appContext = getApplication<Application>()
             val rootGranted = themeIconSync.isRootGranted()
             val loadResult = appListRepository.loadAllApps(queryDualSpace = rootGranted)
-            val activeWidgetIds = withContext(Dispatchers.IO) {
-                HyperGridWidgetUpdater.getAllActiveWidgetIds(appContext)
-            }
+            val health = collectEnvironmentHealth(rootGranted)
 
             if (!orphanCleanupDone) {
                 orphanCleanupDone = true
@@ -95,14 +92,15 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     apps = loadResult.apps,
                     vaultStore = vaultStore,
                     themeIconSync = if (rootGranted) themeIconSync else null,
-                    activeWidgetIds = activeWidgetIds,
+                    largeIconSync = if (rootGranted) largeIconSync else null,
+                    launcherMode = health.launcherMode,
+                    apkPath = apkPath,
                 )
             }
 
             val config = vaultStore.readConfig()
             val previews = vaultStore.resolveActiveVaultFiles(config)
             val spansMap = vaultStore.listAllAvailableSpans()
-            val health = collectEnvironmentHealth(rootGranted)
             val logText = vaultStore.readDiagnosticLog()
 
             _uiState.update {
@@ -114,29 +112,6 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     diagnosticLog = logText,
                     previewFiles = previews,
                     availableSpansByPkg = spansMap,
-                )
-            }
-        }
-    }
-
-    fun refreshWidgetHealth() {
-        viewModelScope.launch {
-            val appCtx = getApplication<Application>()
-            val config = vaultStore.readConfig()
-            val count = withContext(Dispatchers.IO) {
-                HyperGridWidgetUpdater.getAllActiveWidgetIds(appCtx).size
-            }
-            val shortcutAllowed = withContext(Dispatchers.IO) {
-                val root = if (_uiState.value.health.isRootGranted) shell else null
-                HyperOsPinPermissionHelper.checkDesktopShortcutPermission(appCtx, root)
-            }
-            _uiState.update { state ->
-                state.copy(
-                    config = config,
-                    health = state.health.copy(
-                        deployedWidgetCount = count,
-                        isDesktopShortcutAllowed = shortcutAllowed,
-                    ),
                 )
             }
         }
@@ -164,18 +139,27 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isBusy = true) }
 
             val current = _uiState.value.config
+            val mode = currentLauncherMode()
             val updated = current.copy(globalEnabled = enabled)
             val result = runCatching {
                 if (enabled) {
                     val active1x1Files = vaultStore.resolveActive1x1ThemeFiles(updated)
                     themeIconSync.applyAllFromVault(active1x1Files).getOrThrow()
+
+                    val activeLargeFiles = vaultStore.resolveActiveLargeIconFiles(updated)
+                    if (activeLargeFiles.isNotEmpty()) {
+                        largeIconSync.applyBatchFromVault(apkPath, mode, activeLargeFiles).getOrThrow()
+                    }
                 } else {
                     themeIconSync.removeIcons(updated.icons.keys).getOrThrow()
+                    val largePkgs = updated.icons.values
+                        .filter { it.activeSpan != HyperIconProtocol.IconSpan.SPAN_1X1.code }
+                        .map { it.packageName }
+                    if (largePkgs.isNotEmpty()) {
+                        largeIconSync.removeBatchAndShrink(apkPath, mode, largePkgs).getOrThrow()
+                    }
                 }
                 vaultStore.writeConfig(updated)
-                withContext(Dispatchers.IO) {
-                    HyperGridWidgetUpdater.refreshAllWidgets(getApplication())
-                }
                 LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
             }
 
@@ -191,7 +175,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isBusy = false,
                         config = updated,
-                        snackbarMessage = if (enabled) "已启用自定义图标并刷新桌面" else "已暂停自定义图标（私有仓库已保留全部图片）",
+                        snackbarMessage = if (enabled) "已启用全部自定义图标" else "已暂停自定义图标（私有仓库已保留全部图片）",
                     )
                 }
             }.onFailure { err ->
@@ -214,24 +198,32 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isBusy = true) }
 
             val current = _uiState.value.config
+            val mode = currentLauncherMode()
             val updated = if (current.globalEnabled) current else current.copy(globalEnabled = true)
             val result = runCatching {
                 val active1x1Files = vaultStore.resolveActive1x1ThemeFiles(updated)
-                val applied = themeIconSync.applyAllFromVault(active1x1Files).getOrThrow()
+                val applied1x1 = themeIconSync.applyAllFromVault(active1x1Files).getOrThrow()
+
+                val activeLargeFiles = vaultStore.resolveActiveLargeIconFiles(updated)
+                val appliedLarge = if (activeLargeFiles.isNotEmpty()) {
+                    largeIconSync.applyBatchFromVault(apkPath, mode, activeLargeFiles).getOrThrow()
+                } else {
+                    0
+                }
+
                 if (updated !== current) {
                     vaultStore.writeConfig(updated)
                 }
-                withContext(Dispatchers.IO) {
-                    HyperGridWidgetUpdater.refreshAllWidgets(getApplication())
+                if (applied1x1 > 0 || appliedLarge > 0) {
+                    LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
                 }
-                LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
-                applied
+                applied1x1 + appliedLarge
             }
 
-            result.onSuccess { count ->
+            result.onSuccess { totalApplied ->
                 vaultStore.appendDiagnosticLog(
                     tag = "ReapplyAll",
-                    message = "reapplied $count icons to active theme directory",
+                    message = "reapplied $totalApplied icon targets (1x1 + large)",
                     isError = false,
                     verboseEnabled = updated.verboseDiagnosticLog,
                 )
@@ -240,7 +232,11 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isBusy = false,
                         config = updated,
-                        snackbarMessage = if (count > 0) "已重新应用 $count 个图标并刷新桌面" else "当前无已替换图标",
+                        snackbarMessage = if (totalApplied > 0) {
+                            "已重新应用全部自定义图标（含大图标）"
+                        } else {
+                            "当前无已替换图标"
+                        },
                     )
                 }
             }.onFailure { err ->
@@ -266,10 +262,14 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         onSaved: () -> Unit,
     ) {
         viewModelScope.launch {
-            if (span == HyperIconProtocol.IconSpan.SPAN_1X1 && !ensureRootForMutation()) return@launch
+            if (!ensureRootForMutation()) return@launch
             _uiState.update { it.copy(isBusy = true) }
 
             val currentConfig = _uiState.value.config
+            val previousSpan = currentConfig.icons[app.packageName]?.activeSpan
+            val mode = currentLauncherMode()
+            val updatedAt = System.currentTimeMillis()
+
             val result = runCatching {
                 val validation = PngValidator.validateWithAndroidDecoder(
                     pngBytes,
@@ -290,7 +290,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                     backgroundColorHex = backgroundColorHex,
                     cornerCurvature = curvature,
                     activeSpan = span.code,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = updatedAt,
                     availableSpans = availableSpans.map { it.code },
                 )
                 val updatedConfig = currentConfig.copy(
@@ -299,44 +299,54 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 vaultStore.writeConfig(updatedConfig)
 
-                if (span == HyperIconProtocol.IconSpan.SPAN_1X1 && updatedConfig.globalEnabled) {
-                    themeIconSync.applyIcon(app.packageName, savedFile).getOrThrow()
-                    LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                var largeConvertOk: Boolean? = null
+                if (updatedConfig.globalEnabled) {
+                    if (span == HyperIconProtocol.IconSpan.SPAN_1X1) {
+                        if (previousSpan != null && previousSpan != HyperIconProtocol.IconSpan.SPAN_1X1.code) {
+                            largeIconSync.removeLargeIconAndShrinkTo1x1(apkPath, mode, app.packageName)
+                        }
+                        themeIconSync.applyIcon(app.packageName, savedFile).getOrThrow()
+                        LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                    } else {
+                        val applyRes = largeIconSync.applyLargeIcon(
+                            apkPath = apkPath,
+                            mode = mode,
+                            packageName = app.packageName,
+                            span = span,
+                            vaultPngFile = savedFile,
+                            updatedAt = updatedAt,
+                        ).getOrThrow()
+                        largeConvertOk = applyRes.conversionSucceeded
+                    }
                 }
-                withContext(Dispatchers.IO) {
-                    HyperGridWidgetUpdater.refreshWidgetsForPackage(getApplication(), app.packageName)
-                }
-                Triple(updatedConfig, savedFile, availableSpans.toSet())
+                SaveOutcome(updatedConfig, savedFile, availableSpans.toSet(), largeConvertOk)
             }
 
-            result.onSuccess { (updatedConfig, savedFile, spanSet) ->
+            result.onSuccess { outcome ->
                 vaultStore.appendDiagnosticLog(
                     tag = "SaveIcon",
-                    message = "saved ${app.packageName} span=${span.code}, active=${updatedConfig.globalEnabled}",
+                    message = "saved ${app.packageName} span=${span.code}, active=${outcome.config.globalEnabled}, convertOk=${outcome.largeConvertOk}",
                     isError = false,
-                    verboseEnabled = updatedConfig.verboseDiagnosticLog,
+                    verboseEnabled = outcome.config.verboseDiagnosticLog,
                 )
                 refreshHealthOnly()
-                val prompt = if (span != HyperIconProtocol.IconSpan.SPAN_1X1) {
-                    PendingPinPrompt(app = app, span = span)
-                } else {
-                    null
+                val msg = when {
+                    !outcome.config.globalEnabled ->
+                        "已保存 ${app.label}（${span.spanX}×${span.spanY}）至仓库（全局已暂停）"
+                    span == HyperIconProtocol.IconSpan.SPAN_1X1 ->
+                        "已替换 ${app.label}（1×1）并刷新桌面"
+                    outcome.largeConvertOk == true ->
+                        "已将 ${app.label} 原地变为 ${span.spanX}×${span.spanY} 大图标"
+                    else ->
+                        "已保存 ${app.label}（${span.spanX}×${span.spanY}），请将该应用放在桌面主屏且留出空位后点击尺寸标签切换"
                 }
                 _uiState.update { state ->
                     state.copy(
                         isBusy = false,
-                        config = updatedConfig,
-                        previewFiles = state.previewFiles + (app.packageName to savedFile),
-                        availableSpansByPkg = state.availableSpansByPkg + (app.packageName to spanSet),
-                        pendingPinPrompt = prompt,
-                        snackbarMessage = when {
-                            span != HyperIconProtocol.IconSpan.SPAN_1X1 ->
-                                "已保存 ${app.label}（${span.spanX}×${span.spanY}），可添加到桌面"
-                            updatedConfig.globalEnabled ->
-                                "已替换 ${app.label} 图标并刷新桌面"
-                            else ->
-                                "已保存 ${app.label} 至仓库（当前全局已暂停）"
-                        },
+                        config = outcome.config,
+                        previewFiles = state.previewFiles + (app.packageName to outcome.savedFile),
+                        availableSpansByPkg = state.availableSpansByPkg + (app.packageName to outcome.spanSet),
+                        snackbarMessage = msg,
                     )
                 }
                 onSaved()
@@ -354,57 +364,76 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun pinWidgetToDesktop(
-        app: InstalledAppInfo,
-        span: HyperIconProtocol.IconSpan,
-        showLabel: Boolean,
-    ) {
+    fun switchActiveSpan(app: InstalledAppInfo, targetSpan: HyperIconProtocol.IconSpan) {
         viewModelScope.launch {
-            val appCtx = getApplication<Application>()
-            val shortcutAllowed = withContext(Dispatchers.IO) {
-                val root = if (_uiState.value.health.isRootGranted) shell else null
-                HyperOsPinPermissionHelper.checkDesktopShortcutPermission(appCtx, root)
-            }
-            if (shortcutAllowed == false) {
-                _uiState.update { state ->
-                    state.copy(
-                        health = state.health.copy(isDesktopShortcutAllowed = false),
-                        snackbarMessage = "请先开启「桌面快捷方式」权限，或在桌面长按 → 添加小部件 → 搜索 HyperIcon",
-                    )
-                }
+            if (!ensureRootForMutation()) return@launch
+            val currentConfig = _uiState.value.config
+            val currentEntry = currentConfig.icons[app.packageName] ?: return@launch
+            if (currentEntry.activeSpan == targetSpan.code) return@launch
+
+            val vaultFile = vaultStore.getVaultIconFile(app.packageName, targetSpan)
+            if (vaultFile == null) {
+                showMessage("尚未裁剪 ${app.label} 的 ${targetSpan.spanX}×${targetSpan.spanY} 贴图")
                 return@launch
             }
 
-            _uiState.update { it.copy(pendingPinPrompt = null) }
-            val result = withContext(Dispatchers.IO) {
-                HyperGridWidgetUpdater.requestPinWidget(
-                    context = appCtx,
-                    packageName = app.packageName,
-                    span = span,
-                    showLabel = showLabel,
-                )
+            _uiState.update { it.copy(isBusy = true) }
+            val mode = currentLauncherMode()
+            val updatedAt = System.currentTimeMillis()
+            val updatedEntry = currentEntry.copy(
+                activeSpan = targetSpan.code,
+                updatedAt = updatedAt,
+            )
+            val updatedConfig = currentConfig.copy(
+                icons = currentConfig.icons + (app.packageName to updatedEntry),
+            )
+
+            val result = runCatching {
+                vaultStore.writeConfig(updatedConfig)
+                var largeConvertOk: Boolean? = null
+                if (updatedConfig.globalEnabled) {
+                    if (targetSpan == HyperIconProtocol.IconSpan.SPAN_1X1) {
+                        largeIconSync.removeLargeIconAndShrinkTo1x1(apkPath, mode, app.packageName)
+                        themeIconSync.applyIcon(app.packageName, vaultFile).getOrThrow()
+                        LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
+                    } else {
+                        val res = largeIconSync.applyLargeIcon(
+                            apkPath = apkPath,
+                            mode = mode,
+                            packageName = app.packageName,
+                            span = targetSpan,
+                            vaultPngFile = vaultFile,
+                            updatedAt = updatedAt,
+                        ).getOrThrow()
+                        largeConvertOk = res.conversionSucceeded
+                    }
+                }
+                largeConvertOk
             }
-            result.onSuccess { supported ->
-                _uiState.update {
-                    it.copy(
-                        health = it.health.copy(isDesktopShortcutAllowed = shortcutAllowed),
-                        snackbarMessage = if (supported) {
-                            "已请求添加 ${app.label}（${span.spanX}×${span.spanY}），若未弹窗请检查「桌面快捷方式」权限"
-                        } else {
-                            "当前桌面不支持快捷添加，请长按桌面→添加小部件→搜索 HyperIcon"
-                        },
+
+            result.onSuccess { largeOk ->
+                refreshHealthOnly()
+                val msg = when {
+                    !updatedConfig.globalEnabled -> "已设为 ${targetSpan.spanX}×${targetSpan.spanY}（当前全局已暂停）"
+                    targetSpan == HyperIconProtocol.IconSpan.SPAN_1X1 -> "已将 ${app.label} 切回 1×1 并刷新桌面"
+                    largeOk == true -> "已将 ${app.label} 原地切换为 ${targetSpan.spanX}×${targetSpan.spanY}"
+                    else -> "未能原地切换，请确认 ${app.label} 位于桌面主屏（非文件夹/底栏）且周围有空位"
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        isBusy = false,
+                        config = updatedConfig,
+                        previewFiles = state.previewFiles + (app.packageName to vaultFile),
+                        snackbarMessage = msg,
                     )
                 }
             }.onFailure { err ->
+                vaultStore.appendDiagnosticLog("SwitchSpan", err.stackTraceToString(), isError = true, verboseEnabled = true)
                 _uiState.update {
-                    it.copy(snackbarMessage = "添加组件失败：${err.message}")
+                    it.copy(isBusy = false, snackbarMessage = "切换尺寸失败：${err.message}")
                 }
             }
         }
-    }
-
-    fun dismissPinPrompt() {
-        _uiState.update { it.copy(pendingPinPrompt = null) }
     }
 
     fun restoreDefaultIcon(app: InstalledAppInfo) {
@@ -413,17 +442,16 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isBusy = true) }
 
             val currentConfig = _uiState.value.config
+            val mode = currentLauncherMode()
             val updatedConfig = currentConfig.copy(
                 icons = currentConfig.icons - app.packageName,
             )
 
             val result = runCatching {
                 themeIconSync.removeIcon(app.packageName).getOrThrow()
+                largeIconSync.removeLargeIconAndShrinkTo1x1(apkPath, mode, app.packageName)
                 vaultStore.deleteVaultIcons(app.packageName)
                 vaultStore.writeConfig(updatedConfig)
-                withContext(Dispatchers.IO) {
-                    HyperGridWidgetUpdater.refreshWidgetsForPackage(getApplication(), app.packageName)
-                }
                 if (updatedConfig.globalEnabled) {
                     LauncherRefreshController.triggerThemeReload(shell).getOrThrow()
                 }
@@ -521,20 +549,27 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             if (!ensureRootForMutation()) return@launch
             _uiState.update { it.copy(isBusy = true) }
             val resolver = getApplication<Application>().contentResolver
+            val mode = currentLauncherMode()
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    resolver.openInputStream(uri)?.use { stream ->
+                    val report = resolver.openInputStream(uri)?.use { stream ->
                         backupManager.importBackupFromStream(stream).getOrThrow()
                     } ?: error("无法读取备份文件")
+
+                    val newConfig = vaultStore.readConfig()
+                    if (newConfig.globalEnabled) {
+                        val activeLargeFiles = vaultStore.resolveActiveLargeIconFiles(newConfig)
+                        if (activeLargeFiles.isNotEmpty()) {
+                            largeIconSync.applyBatchFromVault(apkPath, mode, activeLargeFiles)
+                        }
+                    }
+                    report
                 }
             }
             result.onSuccess { report ->
                 val newConfig = vaultStore.readConfig()
                 val previews = vaultStore.resolveActiveVaultFiles(newConfig)
                 val spansMap = vaultStore.listAllAvailableSpans()
-                withContext(Dispatchers.IO) {
-                    HyperGridWidgetUpdater.refreshAllWidgets(getApplication())
-                }
                 if (newConfig.globalEnabled && report.syncedToThemeDir > 0) {
                     LauncherRefreshController.triggerThemeReload(shell)
                 }
@@ -591,8 +626,9 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private suspend fun collectEnvironmentHealth(rootGranted: Boolean): EnvironmentHealth {
+        val appCtx = getApplication<Application>()
         val pkgInfo = runCatching {
-            getApplication<Application>().packageManager.getPackageInfo(
+            appCtx.packageManager.getPackageInfo(
                 HyperIconProtocol.MIUI_HOME_PACKAGE,
                 0,
             )
@@ -603,15 +639,7 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             null
         }
-        val widgetCount = withContext(Dispatchers.IO) {
-            HyperGridWidgetUpdater.getAllActiveWidgetIds(getApplication()).size
-        }
-        val shortcutAllowed = withContext(Dispatchers.IO) {
-            HyperOsPinPermissionHelper.checkDesktopShortcutPermission(
-                context = getApplication(),
-                shell = if (rootGranted) shell else null,
-            )
-        }
+        val largeStatus = largeIconSync.probeEnvironment(appCtx)
 
         return EnvironmentHealth(
             isRootGranted = rootGranted,
@@ -620,8 +648,9 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
             activeDirExists = dirStatus?.exists ?: false,
             activeDirContext = dirStatus?.selinuxContext.orEmpty(),
             activeOverrideCount = dirStatus?.pngCount ?: 0,
-            deployedWidgetCount = widgetCount,
-            isDesktopShortcutAllowed = shortcutAllowed,
+            supportsNativeLargeIcon = largeStatus.supported,
+            launcherMode = largeStatus.launcherMode,
+            activeLargeIconCount = largeStatus.activeCount,
         )
     }
 
@@ -631,6 +660,9 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(health = health) }
     }
 
+    private fun currentLauncherMode(): String =
+        HyperIconProtocol.sanitizeLauncherMode(_uiState.value.health.launcherMode)
+
     private fun ensureRootForMutation(): Boolean {
         if (_uiState.value.health.isRootGranted) return true
         _uiState.update {
@@ -638,4 +670,11 @@ class HyperIconViewModel(application: Application) : AndroidViewModel(applicatio
         }
         return false
     }
+
+    private data class SaveOutcome(
+        val config: HyperIconConfig,
+        val savedFile: File,
+        val spanSet: Set<HyperIconProtocol.IconSpan>,
+        val largeConvertOk: Boolean?,
+    )
 }

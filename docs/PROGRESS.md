@@ -12,12 +12,12 @@
 - [x] **阶段 3**：架构勘测与路线 A 落地（纯 KernelSU Root + 原生主题覆写目录 + `ACTION_THEME_CHANGED` 无感重载 + 本地私有仓库）
 - [x] **阶段 4**：真机联调与 `docs/ACCEPTANCE.md` 五线全项验收（通过并打 `v1.0.0` Tag）
 
-## 阶段总览（V2 华容网格）
+## 阶段总览（V2 真·原生华容网格大图标）
 
-- [x] **V2-1**：底层勘测（原生大图标/AppWidget 可行性确认）、Schema v3、私有仓库 `1x1` 隔离、等角矩形超椭圆与多画幅裁剪数学升级
-- [x] **V2-2**：零后台静态 `AppWidget` 引擎（4 尺寸可拖拽 Provider、`WidgetSpanResolver`、`WidgetImageEncoder`、`HyperGridWidgetUpdater`、`HyperGridWidgetConfigActivity`）
-- [x] **V2-3**：极简白灰风 UI 升级（顶部四画幅切换器、一键上桌弹窗+「显示应用名称」开关、列表画幅徽章与设置页组件统计）
-- [x] **V2-4**：JVM 单元测试扩展（8 类 33 项全绿）、文档更新与 `v2.0.0` Debug APK 编译签名验证（待真机验收）
+- [x] **V2-1**：反编译 `MIUIThemeManager.apk` 并完成真机 `com.example.refsnap` `2x1` 原地变形探针实测（淘汰会产生重复图标与无开合动画的 `AppWidget` 替身方案）
+- [x] **V2-2**：数据与协议落地（Schema v3、私有仓库 `1x1` 与多画幅分离、`LargeIconBridgeCli` + `LargeIconSync` 读写 `runtime_largeicon.config` 与 `transform_config.xml` 并触发桌面原地重排）
+- [x] **V2-3**：极简白灰风 UI 升级（移除全部微件冗余代码、裁剪页四画幅切换器、列表页可点击尺寸胶囊一键原地变身、设置页原生大图标引擎体检）
+- [x] **V2-4**：JVM 单元测试全绿、文档同步与 `v2.0.0` APK 构建签名校验完成（待真机全量实测签收）
 
 ---
 
@@ -107,15 +107,11 @@
   - 最终发布构建 `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 通过（7 个测试类共 26 项单元测试全部通过，零警告）。
   - `apksigner verify --print-certs` 通过，已 `adb install -r` 安装至真机并打附注 Git Tag `v1.0.0`。
 
-### V2.0 迭代（2026-12-13）— 华容网格多尺寸自定义图标（代码与构建完成）
-- **底层实证勘测**：
-  - 核查 `MiuiHome.apk`（`libapp.so` / `libapp_launcher.so` / `libnative_widget_sdk.so` / `AndroidManifest.xml`）：确认原生大图标受 MAML 与数据库强校验且不开放单图标拖拽手柄；同时验证 `MiuiHome` 原生支持标准 `AppWidget` 双向拖拽缩放框（`WidgetResizeFrameManager`）、`requestPinAppWidget` 以及 `RemoteViews.setImageViewIcon` 字节解码（兼容深色模式）。
-  - 选定双轨互补方案：轨道 A（`1x1` 原生主题覆写）零回归保留；轨道 W（`AppWidget` 静态组件）承载 `1x1 / 2x1 / 1x2 / 2x2` 可拖拽华容网格，严守零后台红线（`updatePeriodMillis="0"`、无 `Service`/定时任务、`PendingIntent.getActivity` 直启主空间应用）。
+### V2.0 架构重构（2026-12-14）— 真·原生本体大图标通路落地（移除 AppWidget 替身）
+- **实机对比与破局**：
+  - 此前微件 (`AppWidget`) 方案经真机实测存在两项体验短板：桌面保留重复应用本体、HyperOS 4 延迟/拦截小部件刷新且缺少原生开合动画与通知角标。
+  - 通过拉取反编译真机 `MIUIThemeManager.apk`，提取 `ApplyLargeIconTask`、`LargeIconRuntimeManager` 与 `LargeIconsHelper` 完整协议，并以 `BigIconProbe` 对 `com.example.refsnap` 实测确认：`changeLargeIcon` + `convertIconSize` 可让真机桌面本体直接原地变为 `2x1` 自定义高清图标，无重复图标、保留原生动画与角标。
 - **已完成改造**：
-  - 数据层与几何（`data/` & `backup/` & `ui/crop/`）：Schema 升级至 v3（新增 `GridWidgetBinding` 与 `availableSpans`）；`IconVaultStore` 新增严格仅取 `1x1` 的 `resolveActive1x1ThemeFiles` 与多画幅回退解析；`SquirclePath` 与 `IconCropRenderer` 升级为等角矩形超椭圆与 `1:1 / 2:1 / 1:2 / 2:2` 四画幅精确裁剪烘焙；`OrphanCleanupManager` 与 `IconBackupManager` 扩展支持组件清理与本机绑定保护。
-  - 静态微件引擎（`widget/` & `res/` & `AndroidManifest.xml`）：实现 4 尺寸 `HyperGridWidget*Provider`、`WidgetSpanResolver`、`WidgetImageEncoder`（`≤ 350 KB` Binder 安全载荷）、`HyperGridWidgetUpdater` 与极简白灰风 `HyperGridWidgetConfigActivity`（含「显示应用名称」开关，默认纯图标无字）。
-  - UI 与版本号（`ui/` & `app/build.gradle.kts`）：裁剪页顶部新增四画幅切换器与居中限高预览；主列表新增画幅徽章、「+ 华容上桌」弹窗与全局/恢复/备份联动；设置页体检卡展示已部署华容组件数量；版本号升至 `2.0.0`（`versionCode = 2`）。
-- **验证结果**：
-  - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 构建成功（`BUILD SUCCESSFUL`），**8 个测试类共 33 项单元测试全部通过**（0 失败 / 0 错误 / 0 跳过），零编译警告。
-  - `apksigner verify --print-certs` 校验通过（`CN=HyperIcon Debug`，SHA-256 `814f8c8c68756be2bf389cf19af57cf266ecb06a5b059e4330be3c8d882ea21d`）。
-  - 合并后 `AndroidManifest.xml` 确认 `0` `<service>`、`0` `WorkManager`、`0` 电池优化豁免申请。
+  - 彻底移除 `widget/` 包、`WidgetSpanResolverTest`、微件 XML/布局资源及清单元数据，恢复 **0 `<service>`、0 `<receiver>`、0 电池优化豁免**。
+  - 协议与 Root 引擎（`data/` & `root/`）：Schema v3 清理微件绑定；新增 `LargeIconBridgeCli.java`（含 ProGuard keep 规则）与 `LargeIconSync.kt`，实现 `/data/system/theme/large_icons/0/apps/{mode}/` 分目录读写、`runtime_largeicon.config` 保留非 HyperIcon 条目增量合并、`enableIconMask=false` 配置、SELinux 上下文修复及原地变形/恢复调用。
+  - UI 与单测（`ui/` & `test/`）：列表页改为可点击尺寸胶囊（`1×1`/`2×1`/`1×2`/`2×2`），已裁剪尺寸支持一键原地切换；新增 `LargeIconSyncTest.kt`，更新 `HyperIconConfigTest`、`IconBackupManagerTest` 与 `AppListMergeAndOrphanCleanupTest`。

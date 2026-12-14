@@ -57,16 +57,25 @@
 
 ---
 
-## 4. V2 华容网格（多尺寸自定义图标）二进制勘测实证
+## 4. V2 华容网格（真·原生本体大图标通路）二进制勘测与实机探针实证
 
-在对 `MiuiHome.apk`（`libapp.so`、`libapp_launcher.so`、`libnative_widget_sdk.so`、`AndroidManifest.xml`）进行进一步核查后，得出以下实证结论：
+通过拉取并反编译 `MIUIThemeManager.apk`（`ApplyLargeIconTask.java`、`LargeIconRuntimeManager.java`、`LargeIconsHelper.java`、`LargeIconConfigFile.java`、`ThemeDensityFallbackUtils.java`）并结合真机探针，完整破译了 HyperOS 4 系统桌面原生「超级图标 / 大图标」协议（**完全无需小部件替身、不修改 `launcher*.db`、无重复本体图标、保留原生非线性开合动画与真实通知角标**）：
 
-### 4.1 为什么不直写原生大图标 (`data/system/theme/large_icons`)
-1. **配置与数据库强校验**：`libapp.so` 中原生大图标依赖 `runtime_largeicon.config`、`MamlIconsHelper`（`LargeIconModeRuntimeManager`）及 `ValidAppIconSizeShortcutMenu`，启动时 Rust 层 `libapp_launcher.so` 会执行 `check_big_icon_in_db` 校验。
-2. **无拖拽缩放手柄 & 数据库红线**：普通单图标在无 `.so` 注入下不开放桌面拖拽缩放框；修改 `launcher*.db` 的 `favorites.spanX/spanY` 既违背不碰桌面数据库红线，也会被 `mark remove item from db span_x or span_y is invalid` 回退或清除。
-3. **结论**：`/data/system/theme_magic/customized_icons/` 仅承载 **`1x1`（`512×512`）**，严禁写入 `2x1`/`1x2`/`2x2` 非方形贴图。
+### 4.1 目录与配置协议（`/data/system/theme/large_icons/`）
+- **能力探测（免 Root）**：`ContentResolver.call(Uri.parse("content://com.miui.home.launcher.bigicon.iconsize"), "supportLargeIcon", null, null)` → `Bundle[{supportLargeIcon=true, launcherMode=desktop}]`（抽屉模式返回 `drawer`）。
+- **根目录结构**（主用户 `0`、`mode = desktop | drawer`）：
+  - 运行时索引：`/data/system/theme/large_icons/0/apps/{mode}/runtime_largeicon.config`（`packageName -> LargeIconElementRuntime` 紧凑 JSON 映射，读写时须先读再合并，严禁覆盖第三方或系统自带大图标条目）。
+  - 遮罩控制：`/data/system/theme/large_icons/0/apps/{mode}/{packageName}/transform_config.xml`（`<TransformConfig><Config name="enableIconMask" value="false" /></TransformConfig>`）。
+  - 高清贴图：`/data/system/theme/large_icons/0/apps/{mode}/{packageName}/{span}/res/drawable-xxhdpi/{packageName}.png`（其中 `{span}` 为 `2x1` / `1x2` / `2x2`）。
+- **权限与 SELinux 上下文**：目录 `chmod 755`，文件 `chmod 644`，统一执行 `chcon -R u:object_r:theme_data_file:s0 /data/system/theme/large_icons`（不执行会被拒绝的 `chown`）。
 
-### 4.2 零后台静态 AppWidget 通路（路线 W）原生能力实证
-1. **原生拖拽缩放框**：`libnative_widget_sdk.so` 与 `libapp.so` 完整支持标准 `AppWidgetProviderInfo` 的 `resizeMode="horizontal|vertical"`、`minResizeWidth/Height`、`maxResizeWidth/Height` 与 `WidgetResizeFrameManager` / `ResizeFrameController`，长按即可拖出桌面缩放手柄自由变形（`1x1` ↔ `2x1` ↔ `1x2` ↔ `2x2`）并回调 `onAppWidgetOptionsChanged`。
-2. **App 内一键钉选上桌**：`MiuiHome` 显式导出 `com.miui.home.launcher.AddItemActivity`（声明 `android.content.pm.action.CONFIRM_PIN_APPWIDGET`），支持 `AppWidgetManager.requestPinAppWidget()`（含 `EXTRA_APPWIDGET_PREVIEW` 实时预览）。
-3. **Binder 安全传图 (`Icon.createWithData`)**：`libapp.so` 原生实现了 `RemoteViews.setImageViewIcon` 字节解码与深色模式重绘（`setImageIcon data: decoding image from bytes`）。通过 `WidgetImageEncoder` 将传输负载严格限制在 `≤ 350 KB` 以内，彻底规避 Android Binder 1 MB 事务上限与重启后 URI 授权失效问题。
+### 4.2 原地无感变形与缓存刷新通路（真机 `com.example.refsnap` 实证通过）
+- **双 Provider 协同调用**：通过 `LargeIconBridgeCli`（KernelSU Root 经 `app_process` 携带 `ArrayList<String>("relativePackageList")` 通过 AMS `getContentProviderExternal` 调用，规避 CLI `content call` 无法传 `ArrayList` 的限制）：
+  1. `content://com.miui.home.launcher.bigicon.iconsize` → `getIconLocation`（校验目标不在文件夹或底栏、主屏有可放置位）；
+  2. `content://com.miui.home.maml_provider` → `changeLargeIcon`（注入新鲜 `uuid`/`productId`，使 `BigIconCache` 即时失效重载新贴图）；
+  3. `content://com.miui.home.launcher.bigicon.iconsize` → `convertIconSize`（`isDefault=false` 原地扩展为 `2x1`/`1x2`/`2x2`，恢复 `1x1` 时传 `iconSize="1x1", isDefault=true, productId="default"`）。
+- **真机实测结果**：对 `com.example.refsnap` 写入 `2x1`（`1024×512`）探针图并调用上述协议后，`com.miui.home` 输出 `IconSizeProvider convert iconSize:2x1 result:Some(true)`，`refsnap` 本体在桌面直接原地变为 `2×1` 大图标且自动重排周围格子，无重复图标，重启/熄屏亮屏不回弹。
+- **已知位置边界**：目标应用必须在桌面主屏（不在文件夹或底栏 Dock）且附近存在对应网格空位；若放置于文件夹或底栏，`getIconLocation` 将返回位置受限，界面会提示用户移出后重试。
+
+### 4.3 已排除方案说明
+- **桌面微件替身 (`AppWidget`) 方案已废弃并彻底移除**：静态 `AppWidget` 会在桌面留下重复本体、缺失原生非线性开合动画与角标，且 HyperOS 4 默认拦截 `MIUIOP(10017)`；经验证原生 `large_icons` 轨道体验与功耗全面优于微件方案。

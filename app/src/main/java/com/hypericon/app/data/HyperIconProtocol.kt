@@ -8,6 +8,14 @@ object HyperIconProtocol {
 
     const val MIUI_HOME_PACKAGE = "com.miui.home"
     const val ACTIVE_ICONS_DIR = "/data/system/theme_magic/customized_icons"
+    const val LARGE_ICONS_BASE_DIR = "/data/system/theme/large_icons"
+    const val LARGE_ICON_CONFIG_FILE_NAME = "runtime_largeicon.config"
+    const val TRANSFORM_CONFIG_FILE_NAME = "transform_config.xml"
+    const val LARGE_ICON_DENSITY_DIR = "drawable-xxhdpi"
+    const val AUTHORITY_ICON_SIZE = "com.miui.home.launcher.bigicon.iconsize"
+    const val AUTHORITY_MAML_PROVIDER = "com.miui.home.maml_provider"
+    const val DEFAULT_LAUNCHER_MODE = "desktop"
+
     const val THEME_SELINUX_CONTEXT = "u:object_r:theme_data_file:s0"
     const val ACTION_THEME_CHANGED = "miui.intent.action.ACTION_THEME_CHANGED"
 
@@ -19,6 +27,7 @@ object HyperIconProtocol {
     const val USER_ID_DUAL = 999
 
     private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z0-9._]+$")
+    private val LAUNCHER_MODE_REGEX = Regex("^[a-z0-9_]{1,32}$")
 
     /**
      * Forward-compatible icon grid dimensions. V1 uses [SPAN_1X1]; V2 may extend to larger spans.
@@ -73,6 +82,35 @@ object HyperIconProtocol {
 
     fun activeIconPath(packageName: String): String =
         "$ACTIVE_ICONS_DIR/${activeIconFileName(packageName)}"
+
+    fun isValidLauncherMode(mode: String): Boolean = LAUNCHER_MODE_REGEX.matches(mode)
+
+    fun sanitizeLauncherMode(mode: String?): String =
+        if (mode != null && isValidLauncherMode(mode)) mode else DEFAULT_LAUNCHER_MODE
+
+    fun largeIconModeDir(mode: String = DEFAULT_LAUNCHER_MODE): String {
+        val cleanMode = sanitizeLauncherMode(mode)
+        return "$LARGE_ICONS_BASE_DIR/$USER_ID_MAIN/apps/$cleanMode"
+    }
+
+    fun largeIconConfigPath(mode: String = DEFAULT_LAUNCHER_MODE): String =
+        "${largeIconModeDir(mode)}/$LARGE_ICON_CONFIG_FILE_NAME"
+
+    fun largeIconAppDir(mode: String, packageName: String): String {
+        require(isValidPackageName(packageName)) { "Invalid package name: $packageName" }
+        return "${largeIconModeDir(mode)}/$packageName"
+    }
+
+    fun largeIconTransformConfigPath(mode: String, packageName: String): String =
+        "${largeIconAppDir(mode, packageName)}/$TRANSFORM_CONFIG_FILE_NAME"
+
+    fun largeIconDrawableDir(mode: String, packageName: String, span: IconSpan): String {
+        require(span != IconSpan.SPAN_1X1) { "1x1 icons use ACTIVE_ICONS_DIR, not large_icons" }
+        return "${largeIconAppDir(mode, packageName)}/${span.code}/res/$LARGE_ICON_DENSITY_DIR"
+    }
+
+    fun largeIconPngPath(mode: String, packageName: String, span: IconSpan): String =
+        "${largeIconDrawableDir(mode, packageName, span)}/${activeIconFileName(packageName)}"
 
     /**
      * Parses `{packageName}_{spanX}x{spanY}.png` as well as legacy Stage 1/2

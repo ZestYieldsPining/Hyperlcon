@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,10 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import com.hypericon.app.data.CustomIconEntry
 import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.InstalledAppInfo
-import com.hypericon.app.widget.HyperOsPinPermissionHelper
 import java.io.File
 
 @Composable
@@ -76,9 +71,8 @@ fun AppListScreen(
     onSelectFilter: (AppFilter) -> Unit,
     onToggleGlobalEnabled: (Boolean) -> Unit,
     onSelectAppForCustomIcon: (InstalledAppInfo) -> Unit,
+    onSwitchSpan: (InstalledAppInfo, HyperIconProtocol.IconSpan) -> Unit,
     onRestoreApp: (InstalledAppInfo) -> Unit,
-    onPinWidget: (InstalledAppInfo, HyperIconProtocol.IconSpan, Boolean) -> Unit,
-    onDismissPinPrompt: () -> Unit,
     onReapplyAll: () -> Unit,
     onRefreshNow: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -86,27 +80,6 @@ fun AppListScreen(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
-    var manualPinTarget by remember { mutableStateOf<PendingPinPrompt?>(null) }
-
-    val activePinDialog = uiState.pendingPinPrompt ?: manualPinTarget
-    if (activePinDialog != null) {
-        PinWidgetDialog(
-            app = activePinDialog.app,
-            initialSpan = activePinDialog.span,
-            availableSpans = uiState.availableSpansByPkg[activePinDialog.app.packageName].orEmpty(),
-            isDesktopShortcutAllowed = uiState.health.isDesktopShortcutAllowed,
-            onDismiss = {
-                manualPinTarget = null
-                if (uiState.pendingPinPrompt != null) {
-                    onDismissPinPrompt()
-                }
-            },
-            onConfirmPin = { chosenSpan, showLabel ->
-                manualPinTarget = null
-                onPinWidget(activePinDialog.app, chosenSpan, showLabel)
-            },
-        )
-    }
 
     val filteredApps = remember(
         uiState.apps,
@@ -408,13 +381,7 @@ fun AppListScreen(
                             iconLoader = iconLoader,
                             isBusy = uiState.isBusy,
                             onClick = { onSelectAppForCustomIcon(app) },
-                            onPinClick = {
-                                val preferred = availableSpans
-                                    .sortedBy { it.ordinal }
-                                    .lastOrNull()
-                                    ?: HyperIconProtocol.IconSpan.SPAN_1X1
-                                manualPinTarget = PendingPinPrompt(app = app, span = preferred)
-                            },
+                            onSwitchSpan = { targetSpan -> onSwitchSpan(app, targetSpan) },
                             onRestore = { onRestoreApp(app) },
                         )
                         HorizontalDivider(
@@ -438,7 +405,7 @@ private fun AppListRow(
     iconLoader: AppIconLoader,
     isBusy: Boolean,
     onClick: () -> Unit,
-    onPinClick: () -> Unit,
+    onSwitchSpan: (HyperIconProtocol.IconSpan) -> Unit,
     onRestore: () -> Unit,
 ) {
     val originalBitmap by produceState<ImageBitmap?>(initialValue = null, app.packageName) {
@@ -517,33 +484,44 @@ private fun AppListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (customEntry != null) {
+            if (customEntry != null && availableSpans.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.padding(top = 2.dp),
                 ) {
                     availableSpans.sortedBy { it.ordinal }.forEach { span ->
+                        val isActive = customEntry.activeSpan == span.code
                         Text(
                             text = "${span.spanX}×${span.spanY}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(5.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                )
+                                .then(
+                                    if (!isActive) {
+                                        Modifier
+                                            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+                                            .clickable(enabled = !isBusy) { onSwitchSpan(span) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
-                    Text(
-                        text = "+ 华容上桌",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(0.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
-                            .clickable(enabled = !isBusy, onClick = onPinClick)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
                 }
             }
         }
@@ -564,181 +542,6 @@ private fun AppListRow(
             }
         }
     }
-}
-
-@Composable
-private fun PinWidgetDialog(
-    app: InstalledAppInfo,
-    initialSpan: HyperIconProtocol.IconSpan,
-    availableSpans: Set<HyperIconProtocol.IconSpan>,
-    isDesktopShortcutAllowed: Boolean?,
-    onDismiss: () -> Unit,
-    onConfirmPin: (HyperIconProtocol.IconSpan, Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    var selectedSpan by remember(app.packageName, initialSpan) { mutableStateOf(initialSpan) }
-    var showLabel by remember(app.packageName) { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-        title = {
-            Text(
-                text = "添加华容网格组件",
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "${app.label}（${app.packageName}）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                if (isDesktopShortcutAllowed == false) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFFFFF4E5), RoundedCornerShape(10.dp))
-                            .border(0.5.dp, Color(0xFFE6C896), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = "HyperOS 需要开启「桌面快捷方式」权限才能在应用内一键上桌；也可在桌面长按 → 添加小部件 → 搜索 HyperIcon 添加。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF663C00),
-                        )
-                    }
-                }
-
-                Text(
-                    text = "初始网格尺寸（上桌后可长按拖动变形）",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    HyperIconProtocol.IconSpan.entries.forEach { span ->
-                        val isSelected = selectedSpan == span
-                        val hasCustom = span in availableSpans
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                )
-                                .clickable { selectedSpan = span }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${span.spanX}×${span.spanY}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                            if (hasCustom) {
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) Color(0xFF81C784) else Color(0xFF1E7E34),
-                                        ),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (selectedSpan !in availableSpans) {
-                    Text(
-                        text = "提示：该尺寸尚未单独裁剪，将智能适配已有贴图，之后裁剪该尺寸会自动热更新。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "显示应用名称",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "默认关闭（纯图标模式）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = showLabel,
-                        onCheckedChange = { showLabel = it },
-                    )
-                }
-
-                if (app.hasDualApp) {
-                    Text(
-                        text = "华容网格组件专用于主空间直启（零后台）；双开应用继续享受 1×1 同步换标。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            if (isDesktopShortcutAllowed == false) {
-                Button(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                HyperOsPinPermissionHelper.createOpenPermissionSettingsIntent(context),
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Text("去开启权限")
-                }
-            } else {
-                Button(
-                    onClick = { onConfirmPin(selectedSpan, showLabel) },
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Text("添加到桌面")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("稍后")
-            }
-        },
-    )
 }
 
 @Composable

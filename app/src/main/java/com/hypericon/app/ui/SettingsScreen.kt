@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,7 +49,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hypericon.app.data.HyperIconProtocol
-import com.hypericon.app.widget.HyperOsPinPermissionHelper
 
 @Composable
 fun SettingsScreen(
@@ -179,50 +177,19 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 HealthRow(
-                    label = "华容网格组件",
-                    value = "已部署 ${uiState.health.deployedWidgetCount} 个（零后台静态模式）",
+                    label = "原生大图标引擎",
+                    value = if (uiState.health.supportsNativeLargeIcon) {
+                        val modeName = if (uiState.health.launcherMode == "drawer") "抽屉模式" else "桌面模式"
+                        "就绪（$modeName · 生效中 ${uiState.health.activeLargeIconCount} 个）"
+                    } else {
+                        "未检测到支持"
+                    },
+                    valueColor = if (uiState.health.supportsNativeLargeIcon) {
+                        Color(0xFF1E7E34)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                val shortcutAllowed = uiState.health.isDesktopShortcutAllowed
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (shortcutAllowed == false) {
-                                Modifier.clickable {
-                                    runCatching {
-                                        context.startActivity(
-                                            HyperOsPinPermissionHelper.createOpenPermissionSettingsIntent(context),
-                                        )
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "桌面快捷方式权限",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = when (shortcutAllowed) {
-                            true -> "已允许"
-                            false -> "未允许（点击去开启）"
-                            null -> "未检测"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = when (shortcutAllowed) {
-                            true -> Color(0xFF1E7E34)
-                            false -> Color(0xFFB3261E)
-                            null -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
             }
 
             SectionCard(title = "切主题后一键恢复") {

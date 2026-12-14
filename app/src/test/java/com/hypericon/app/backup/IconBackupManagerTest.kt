@@ -1,7 +1,6 @@
 package com.hypericon.app.backup
 
 import com.hypericon.app.data.CustomIconEntry
-import com.hypericon.app.data.GridWidgetBinding
 import com.hypericon.app.data.HyperIconConfig
 import com.hypericon.app.data.HyperIconJson
 import com.hypericon.app.data.IconVaultStore
@@ -75,19 +74,10 @@ class IconBackupManagerTest {
     }
 
     @Test
-    fun `importBackupFromStream preserves local widget bindings and syncs only 1x1 PNGs to theme dir`() = runBlocking {
+    fun `importBackupFromStream syncs only 1x1 PNGs to theme dir while preserving multi-span files in Vault`() = runBlocking {
         val vaultDir = tempFolder.newFolder("vault_import")
         val cacheDir = tempFolder.newFolder("cache_import")
         val store = IconVaultStore(vaultDir)
-        val localBinding = GridWidgetBinding(
-            packageName = "com.tencent.mm",
-            preferredSpan = "2x1",
-            showLabel = true,
-            updatedAt = 999L,
-        )
-        store.writeConfig(
-            HyperIconConfig(widgets = mapOf("77" to localBinding)),
-        )
 
         val executedCmds = mutableListOf<String>()
         val shell = object : RootShellClient {
@@ -110,9 +100,6 @@ class IconBackupManagerTest {
                         availableSpans = listOf("1x1", "2x1"),
                     ),
                 ),
-                widgets = mapOf(
-                    "101" to GridWidgetBinding("com.foreign.widget", "1x1", false, 1L),
-                ),
             )
             zos.putNextEntry(ZipEntry("config.json"))
             zos.write(HyperIconJson.encodeConfig(remoteConfig).toByteArray())
@@ -131,9 +118,8 @@ class IconBackupManagerTest {
         assertEquals(2, report.restoredIconCount)
         assertEquals(1, report.syncedToThemeDir)
 
-        val finalConfig = store.readConfig()
-        assertEquals(setOf("77"), finalConfig.widgets.keys)
-        assertEquals(localBinding, finalConfig.widgets.getValue("77"))
+        assertTrue(File(vaultDir, "com.tencent.mm_1x1.png").exists())
+        assertTrue(File(vaultDir, "com.tencent.mm_2x1.png").exists())
         assertTrue(executedCmds.any { it.contains("com.tencent.mm_1x1.png") })
         assertTrue(executedCmds.none { it.contains("_2x1.png") })
     }
@@ -159,7 +145,6 @@ class IconBackupManagerTest {
             zos.write("{not valid json".toByteArray())
             zos.closeEntry()
 
-            // Legacy Stage 1/2 dual-app filename normalizes cleanly to Route A filename
             zos.putNextEntry(ZipEntry("com.tencent.mm_999_1x1.png"))
             zos.write(PngValidatorTest.buildMinimalPng(512, 512))
             zos.closeEntry()

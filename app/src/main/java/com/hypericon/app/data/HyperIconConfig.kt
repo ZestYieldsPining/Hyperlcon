@@ -10,7 +10,6 @@ data class HyperIconConfig(
     val verboseDiagnosticLog: Boolean = false,
     val defaultCurvature: Float = 0.24f,
     val icons: Map<String, CustomIconEntry> = emptyMap(),
-    val widgets: Map<String, GridWidgetBinding> = emptyMap(),
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 3
@@ -27,14 +26,6 @@ data class CustomIconEntry(
     val availableSpans: List<String> = emptyList(),
 )
 
-@Serializable
-data class GridWidgetBinding(
-    val packageName: String,
-    val preferredSpan: String = HyperIconProtocol.IconSpan.SPAN_1X1.code,
-    val showLabel: Boolean = false,
-    val updatedAt: Long = 0L,
-)
-
 data class EnvironmentHealth(
     val isRootGranted: Boolean = false,
     val miuiHomeVersionName: String = "",
@@ -42,8 +33,9 @@ data class EnvironmentHealth(
     val activeDirExists: Boolean = false,
     val activeDirContext: String = "",
     val activeOverrideCount: Int = 0,
-    val deployedWidgetCount: Int = 0,
-    val isDesktopShortcutAllowed: Boolean? = null,
+    val supportsNativeLargeIcon: Boolean = false,
+    val launcherMode: String = HyperIconProtocol.DEFAULT_LAUNCHER_MODE,
+    val activeLargeIconCount: Int = 0,
 )
 
 object HyperIconJson {
@@ -66,8 +58,8 @@ object HyperIconJson {
     }
 
     /**
-     * Normalizes v1 (`{pkg}_{userId}`) and v2 configs into schema v3 with validated icons,
-     * available span lists, and Huaron Grid widget bindings.
+     * Normalizes v1 (`{pkg}_{userId}`) and v2 configs into schema v3 with validated icons
+     * and sorted `availableSpans` lists.
      */
     fun normalizeConfig(config: HyperIconConfig): HyperIconConfig {
         val isAlreadyNormalizedV3 =
@@ -77,14 +69,6 @@ object HyperIconJson {
                         HyperIconProtocol.isValidPackageName(k) &&
                         v.availableSpans.isNotEmpty() &&
                         v.availableSpans.all { HyperIconProtocol.IconSpan.fromCodeOrNull(it) != null }
-                } &&
-                config.widgets.all { (widgetIdKey, binding) ->
-                    val id = widgetIdKey.toIntOrNull()
-                    id != null &&
-                        id > 0 &&
-                        widgetIdKey == id.toString() &&
-                        HyperIconProtocol.isValidPackageName(binding.packageName) &&
-                        HyperIconProtocol.IconSpan.fromCodeOrNull(binding.preferredSpan) != null
                 }
         if (isAlreadyNormalizedV3) {
             return config
@@ -95,8 +79,10 @@ object HyperIconJson {
             if (!HyperIconProtocol.isValidPackageName(entry.packageName)) continue
             val normalizedActiveSpan = HyperIconProtocol.IconSpan.fromCodeOrDefault(entry.activeSpan).code
             val validSpans = entry.availableSpans
-                .mapNotNull { HyperIconProtocol.IconSpan.fromCodeOrNull(it)?.code }
+                .mapNotNull { HyperIconProtocol.IconSpan.fromCodeOrNull(it) }
                 .distinct()
+                .sortedBy { it.ordinal }
+                .map { it.code }
                 .ifEmpty { listOf(normalizedActiveSpan) }
             val cleanEntry = entry.copy(
                 activeSpan = normalizedActiveSpan,
@@ -108,18 +94,9 @@ object HyperIconJson {
             }
         }
 
-        val normalizedWidgets = LinkedHashMap<String, GridWidgetBinding>(config.widgets.size)
-        for ((widgetKey, binding) in config.widgets) {
-            val id = widgetKey.toIntOrNull() ?: continue
-            if (id <= 0 || !HyperIconProtocol.isValidPackageName(binding.packageName)) continue
-            val cleanSpan = HyperIconProtocol.IconSpan.fromCodeOrDefault(binding.preferredSpan).code
-            normalizedWidgets[id.toString()] = binding.copy(preferredSpan = cleanSpan)
-        }
-
         return config.copy(
             schemaVersion = HyperIconConfig.CURRENT_SCHEMA_VERSION,
             icons = normalizedIcons,
-            widgets = normalizedWidgets,
         )
     }
 }

@@ -11,16 +11,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hypericon.app.data.HyperIconProtocol
 import com.hypericon.app.data.InstalledAppInfo
@@ -90,17 +86,6 @@ private fun HyperIconRoot(
         viewModel.consumeSnackbar()
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshWidgetHealth()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     BackHandler(enabled = currentRoute !is HyperIconRoute.AppList && !uiState.isBusy) {
         currentRoute = HyperIconRoute.AppList
     }
@@ -120,9 +105,8 @@ private fun HyperIconRoot(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
                 },
+                onSwitchSpan = viewModel::switchActiveSpan,
                 onRestoreApp = viewModel::restoreDefaultIcon,
-                onPinWidget = viewModel::pinWidgetToDesktop,
-                onDismissPinPrompt = viewModel::dismissPinPrompt,
                 onReapplyAll = viewModel::reapplyAllIcons,
                 onRefreshNow = viewModel::refreshLauncherNow,
                 onOpenSettings = { currentRoute = HyperIconRoute.Settings },

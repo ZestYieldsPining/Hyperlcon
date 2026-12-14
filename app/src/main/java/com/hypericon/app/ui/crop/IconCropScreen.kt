@@ -612,7 +612,7 @@ fun IconCropScreen(
                         text = if (selectedSpan == HyperIconProtocol.IconSpan.SPAN_1X1) {
                             "检测到该应用存在双开分身，更换 1×1 后主空间与双开将同步使用此图标。"
                         } else {
-                            "双开分身继续使用 1×1 同步换标；2:1 / 1:2 / 2:2 华容网格组件专用于主空间应用（零后台直启）。"
+                            "双开分身继续同步 1×1 图标；2:1 / 1:2 / 2:2 原生大图标应用于桌面主空间本体图标。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -227,7 +227,6 @@ class IconBackupManager(
 
                 val existingConfig = vaultStore.readConfig()
                 val baseConfig = unpacked.config ?: existingConfig
-                // Preserve this device's live AppWidget bindings; never import foreign widgetIds.
                 val availableSpansMap = vaultStore.listAllAvailableSpans()
                 val refreshedIcons = baseConfig.icons.mapValues { (pkg, entry) ->
                     val diskSpans = availableSpansMap[pkg].orEmpty().map { it.code }
@@ -239,10 +238,7 @@ class IconBackupManager(
                     entry.copy(availableSpans = mergedSpans)
                 }
                 val effectiveConfig = HyperIconJson.normalizeConfig(
-                    baseConfig.copy(
-                        icons = refreshedIcons,
-                        widgets = existingConfig.widgets,
-                    ),
+                    baseConfig.copy(icons = refreshedIcons),
                 )
                 if (unpacked.config != null || effectiveConfig != existingConfig) {
                     vaultStore.writeConfig(effectiveConfig)
